@@ -26,7 +26,7 @@ class RolloutMetrics:
         self.previous_action = None
         self.action_changes = []
         self.checks = dict(attempts=0, ik_failures=0, joint_limit_steps=0, collision_rejected_steps=0,
-                           missing_vision_steps=0)
+                           missing_vision_steps=0, continuous_vision_steps=0, post_start_rgbd_frames=0)
 
     def update(self, env, info, action):
         tcp_error = np.asarray(info['tcp_position_m']) - info['object_position_m']
@@ -51,7 +51,12 @@ class RolloutMetrics:
         self.checks['ik_failures'] += checks.get('ik_failures', 0)
         self.checks['joint_limit_steps'] += bool(checks.get('joint_limits', 0))
         self.checks['collision_rejected_steps'] += bool(checks.get('collision_rejections', 0))
-        self.checks['missing_vision_steps'] += 'vision' in info and not info['vision']['detected']
+        vision = info.get('vision')
+        if vision is not None:
+            if vision.get('continuous', True):
+                self.checks['continuous_vision_steps'] += 1
+                self.checks['missing_vision_steps'] += not vision['detected']
+            self.checks['post_start_rgbd_frames'] += vision.get('captured_this_step', False)
 
     def finish(self, env, info):
         unexpected = {'robot_support', 'target_other', 'robot_internal_or_other'}
@@ -68,6 +73,8 @@ def summarize_metrics(episodes, visual):
     """对同一组完整回合汇总阶段成功率、拒绝率与连续量。"""
     measures = [episode['metrics'] for episode in episodes]
     steps = sum(episode['length'] for episode in episodes)
+    continuous_steps = sum(row.get('continuous_vision_steps', episode['length'])
+                           for episode, row in zip(episodes, measures, strict=True))
     attempts = sum(row['attempts'] for row in measures)
     action_changes = sum(row['action_change_count'] for row in measures)
     slips = [row['max_slip_while_bilateral_m'] for row in measures if row['max_slip_while_bilateral_m'] is not None]
@@ -83,8 +90,10 @@ def summarize_metrics(episodes, visual):
         ik_failure_rate=sum(row['ik_failures'] for row in measures) / attempts if attempts else None,
         joint_limit_step_rate=sum(row['joint_limit_steps'] for row in measures) / steps,
         action_mean_change_l2=sum(row['action_change_l2_sum'] for row in measures) / action_changes if action_changes else None,
-        vision_lost_step_rate=sum(row['missing_vision_steps'] for row in measures) / steps if visual else None,
+        vision_lost_step_rate=sum(row['missing_vision_steps'] for row in measures) / continuous_steps
+        if visual and continuous_steps else None,
         vision_lost_episode_rate=sum(e['reason'] == 'vision_lost' for e in episodes) / len(episodes) if visual else None,
+        post_start_rgbd_frames=sum(row.get('post_start_rgbd_frames', 0) for row in measures) if visual else None,
         mean_max_slip_m=float(np.mean(slips)) if slips else None,
         mean_max_clearance_m=float(np.mean([row['max_clearance_m'] for row in measures])),
         ik_attempts=attempts, measured_steps=steps,

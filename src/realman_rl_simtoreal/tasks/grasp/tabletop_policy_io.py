@@ -6,6 +6,7 @@ import numpy as np
 
 from ...deployment.calibration import DEFAULT_CALIBRATION, load_calibration
 from ...hardware.realman_config import REALMAN_TABLETOP
+from ...perception.rgbd import OrangeCubeDetector, UprightCubeDetector, VisualTracker
 from ...simulation.motion.cartesian_request import CartesianActionRequest, limit_tcp_request
 from ...simulation.runtime.observation_presets import REALMAN_TRANSFER_PROFILE
 
@@ -40,9 +41,32 @@ def vision_contract(config):
     if config.scene_profile != REALMAN_TRANSFER_PROFILE:
         return VISION_CONTRACT
     calibration = load_calibration(config.hand_eye_file or DEFAULT_CALIBRATION)
-    return dict(VISION_CONTRACT, name='realman_d435_upright_cube_v1',
+    contract = dict(VISION_CONTRACT, name='realman_d435_upright_cube_v1',
                 encoder=VISION_CONTRACT['name'], estimator='upright_top_surface',
                 simulated_depth_unit_m=REALMAN_TABLETOP.depth_unit_m, calibration_sha256=calibration.checksum())
+    if config.vision_estimator == 'near_faces':
+        contract.update(name='realman_d435_near_faces_cube_v2',
+                        estimator='near_face_extents_with_measured_top_normal',
+                        top_normal_z_limits=[.90, .998])
+    if config.vision_lift_margin_m:
+        contract['visual_lift_margin_m'] = config.vision_lift_margin_m
+    if config.vision_initial_only:
+        contract.update(name='realman_d435_initial_cube_v1',
+                        capture='initial_only',
+                        object_source='initial_rgbd_then_encoder_supported_tcp_displacement',
+                        completion_source='encoder_and_tcp_hold_with_settling_margin',
+                        age_source='latest_object_estimate_not_elapsed_camera_time')
+    return contract
+
+
+def make_visual_tracker(config):
+    """两端共用检测算法、标定阈值和观测时限。"""
+    near_faces = config.vision_estimator == 'near_faces'
+    use_top = config.scene_profile == REALMAN_TRANSFER_PROFILE and not near_faces
+    detector = UprightCubeDetector if use_top else OrangeCubeDetector
+    return VisualTracker(detector(edge_m=config.vision_cube_size, hsv_low=config.vision_hsv_low,
+                                  hsv_high=config.vision_hsv_high, compensate_tilt=near_faces),
+                         timeout=config.vision_timeout)
 
 
 def action_contract(config):
@@ -136,7 +160,7 @@ class VisualPolicyProprioception:
 
 
 class VisualPolicyObserver:
-    """仿真与真机共用一次抓取的首帧目标、夹持置信度及视觉保持进度。"""
+    """两端共用首帧目标、物体估计、夹持置信度和保持时间。"""
 
     def __init__(self, config):
         self.config = config
@@ -147,11 +171,43 @@ class VisualPolicyObserver:
         self.last_timestamp_s = None
         self.grip = 0.
         self.hold_s = 0.
+        self.visual_state = None
+        self.initial_detection = None
+        self.grasp_tcp_m = None
+
+    @property
+    def needs_camera(self):
+        return not self.config.vision_initial_only or self.initial_detection is None
 
     def observe(self, sample: VisualPolicyProprioception, visual):
+        if self.config.vision_initial_only:
+            if self.initial_detection is None:
+                if visual is None or not visual['visible'] or visual['expired']:
+                    raise ValueError('Initial-only policy requires a fresh, detected RGB-D cube')
+                self.initial_detection = visual
+            else:
+                if (self.visual_state['expired'] or
+                        sample.timestamp_s-self.last_timestamp_s > self.config.vision_timeout):
+                    raise ValueError('Initial-only estimate interrupted; reset and detect the cube again')
+                # 接触前使用起始测量。夹距与参考量支持夹持后，只根据实测 TCP 位移
+                # 推算方块中心，保持原始相对偏移。该假设无法检测夹指中的隐蔽滑移。
+                position = self.initial_detection['position_m']
+                velocity = np.zeros(3)
+                if self.grasp_tcp_m is not None:
+                    position = position + (sample.tcp_base_m-self.grasp_tcp_m)
+                    velocity = sample.tcp_velocity_base_m_s
+                visual = dict(self.initial_detection, position_m=position, velocity_m_s=velocity, age=0.,
+                              object_estimate_source='tcp_with_grip' if self.grasp_tcp_m is not None else 'initial_rgbd')
         value, self.goal_base_m, self.grip, self.hold_s = advance_visual_observation(
             self.config, sample, visual, goal_base_m=self.goal_base_m, previous_time_s=self.last_timestamp_s,
             grip=self.grip, hold_s=self.hold_s)
+        if self.config.vision_initial_only:
+            if self.grasp_tcp_m is None and self.grip > .5:
+                self.grasp_tcp_m = sample.tcp_base_m.copy()
+            elif self.grasp_tcp_m is not None and self.grip < .3:
+                # 夹距不再支持原夹持估计时，撤销有效性并等待下一次回合重置。
+                visual = dict(visual, expired=True, visible=False)
+        self.visual_state = visual
         self.last_timestamp_s = sample.timestamp_s
         return value
 
@@ -163,7 +219,8 @@ def advance_visual_observation(config, sample, visual, *, goal_base_m, previous_
         raise ValueError('Policy observation timestamps must be monotonic')
     position = visual['position_m']
     if goal_base_m is None:
-        goal_base_m = position + np.array([0., 0., config.lift_height])
+        # 目标取中心高度，少量余量给倾斜后更低的方块底角。独立物理验收照原条件执行。
+        goal_base_m = position + np.array([0., 0., config.lift_height + config.vision_lift_margin_m])
     offset = position - sample.tcp_base_m
     goal_error = goal_base_m - position
     grip, hold_s = visual_grip_and_hold(visual, offset, goal_error,

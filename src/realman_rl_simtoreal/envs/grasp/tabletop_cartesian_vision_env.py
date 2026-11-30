@@ -3,11 +3,11 @@ import copy
 import numpy as np
 from .tabletop_cartesian_env import TabletopCartesianEnv
 from ...hardware.realman_config import REALMAN_TABLETOP
-from ...perception.rgbd import OrangeCubeDetector, UprightCubeDetector, VisualTracker
 from ...simulation.devices.mujoco_rgbd_camera import MujocoRgbdCamera
 from ...tasks.grasp.tabletop_policy_io import (
-    VISION_CONTRACT, VisualPolicyProprioception, advance_visual_observation, encode_visual_observation,
-    vision_contract, visual_grip_and_hold,
+    VISION_CONTRACT, VisualPolicyObserver, VisualPolicyProprioception, advance_visual_observation,
+    encode_visual_observation,
+    make_visual_tracker, vision_contract, visual_grip_and_hold,
 )
 from ...tasks.grasp.tabletop_cartesian_reward import calculate
 from ...simulation.runtime.observation_presets import REALMAN_TRANSFER_PROFILE
@@ -25,9 +25,8 @@ class VisionTabletopCartesianEnv(TabletopCartesianEnv):
         transfer=config.scene_profile==REALMAN_TRANSFER_PROFILE
         self.camera=MujocoRgbdCamera(self.robot,width=config.vision_width,height=config.vision_height,
                                    depth_unit_m=REALMAN_TABLETOP.depth_unit_m if transfer else None)
-        detector=UprightCubeDetector if transfer else OrangeCubeDetector
-        self.tracker=VisualTracker(detector(edge_m=config.vision_cube_size,
-            hsv_low=config.vision_hsv_low,hsv_high=config.vision_hsv_high),timeout=config.vision_timeout)
+        self.tracker=make_visual_tracker(config)
+        self.observer=None
         self.vision_contract=vision_contract(config)
         self._visual_goal=None;self._last_capture=-np.inf;self._next_capture=-np.inf;self._last_observation_time=None
         self._visual_hold=0.;self._visual_grip=0.;self.visual_state=None
@@ -45,14 +44,16 @@ class VisionTabletopCartesianEnv(TabletopCartesianEnv):
             self._next_capture = now
         capture_due = (now-self._last_capture>=self.config.vision_period-1e-8
                        if self.config.scene_profile == "legacy" else now+1e-8 >= self._next_capture)
-        if capture_due:
+        camera_required = self.observer is None or self.observer.needs_camera
+        captured = capture_due and camera_required
+        if captured:
             self.tracker.update(self.camera.capture());self._last_capture=now
             # 新场景用相位截止时间，在 20 Hz 控制循环上维持约 15 Hz 的平均观测率。
             if self.config.scene_profile != "legacy":
                 if self._next_capture < now - self.config.vision_period:
                     self._next_capture = now
                 self._next_capture += self.config.vision_period
-        visual=self.tracker.state(now);self.visual_state=visual
+        visual=self.tracker.state(now) if camera_required else None
         base_position,base_rotation=self.camera.base_pose()
         tcp_world,_=robot.tcp_pose()
         gripper=robot.get_gripper_state()
@@ -61,10 +62,17 @@ class VisionTabletopCartesianEnv(TabletopCartesianEnv):
             gripper_width_velocity_m_s=gripper['velocity_m_s'],jaw_reference_m=self._jaw_reference,
             tcp_reference_base_m=base_rotation.T@(self.controller.reference-base_position),
             ik_fraction=self.controller.last_fraction)
-        value,self._visual_goal,self._visual_grip,self._visual_hold=advance_visual_observation(
-            self.config,sample,visual,goal_base_m=self._visual_goal,previous_time_s=self._last_observation_time,
-            grip=self._visual_grip,hold_s=self._visual_hold)
-        self._last_observation_time=now
+        if self.observer is None:
+            value,self._visual_goal,self._visual_grip,self._visual_hold=advance_visual_observation(
+                self.config,sample,visual,goal_base_m=self._visual_goal,previous_time_s=self._last_observation_time,
+                grip=self._visual_grip,hold_s=self._visual_hold)
+            self._last_observation_time=now
+        else:
+            value=self.observer.observe(sample,visual)
+            visual=self.observer.visual_state
+            self._visual_goal=self.observer.goal_base_m
+            self._visual_grip,self._visual_hold=self.observer.grip,self.observer.hold_s
+        self.visual_state=visual
         if self.config.uses_orientation_actions:
             _,rotation=robot.tcp_pose()
             value=np.r_[value,robot.rotation_error(self.grasp_orientation,rotation)/np.pi,
@@ -76,7 +84,11 @@ class VisionTabletopCartesianEnv(TabletopCartesianEnv):
             age_seconds=visual['age'],pixels=visual['pixels'],centroid_px=list(visual['centroid_px']),
             visual_grip_confidence=self._visual_grip,visual_hold_seconds=self._visual_hold,
             visual_hold_required_seconds=self.config.hold_seconds+self.config.vision_hold_margin,
-            simulator_object_state_in_observation=False)
+            simulator_object_state_in_observation=False, captured_this_step=bool(captured))
+        if self.config.vision_initial_only:
+            info['vision'].update(continuous=False, detected=bool(captured and visual['visible']),
+                camera_frame_age_seconds=now-self._last_capture, estimate_valid=not visual['expired'],
+                object_estimate_source=visual.get('object_estimate_source','initial_rgbd'))
         robot.vision_debug=dict(frame=self.camera.frame,mask=self.tracker.detector.mask,measurement=info['vision'])
         return value
 
@@ -115,3 +127,26 @@ class VisionTabletopCartesianEnv(TabletopCartesianEnv):
 
     def close(self):
         self.camera.close();super().close()
+
+
+class InitialRgbdTabletopEnv(VisionTabletopCartesianEnv):
+    """使用单帧与本体估计，复用原物理检查、奖励和结束判据。"""
+
+    def __init__(self, config, *, startup_tick=None):
+        super().__init__(config, startup_tick=startup_tick)
+        self.observer = VisualPolicyObserver(config)
+
+    def reset(self, *, seed=None, options=None):
+        self.observer.reset()
+        return super().reset(seed=seed, options=options)
+
+    def step(self, action):
+        observation, reward, terminated, truncated, info = super().step(action)
+        info['completion_source'] = self.vision_contract['completion_source']
+        if info['termination_reason'] == 'vision_lost':
+            info.update(termination_reason='grip_estimate_lost',
+                        detail='Measured jaw opening no longer supports the grasp estimate',
+                        reward_components={'grip_estimate_lost': reward})
+        elif info['termination_reason'] == 'visual_false_success':
+            info['detail'] = 'Encoder/TCP completion did not pass the independent physical audit'
+        return observation, reward, terminated, truncated, info

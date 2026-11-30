@@ -16,6 +16,7 @@ def make_tabletop_cartesian_env(config=None,**kwargs):
     from .grasp.tabletop_cartesian_env import TabletopCartesianEnv
     config=CartesianTabletopConfig() if config is None else config
     if config.observation_source=='rgbd_hsv':
-        from .grasp.tabletop_cartesian_vision_env import VisionTabletopCartesianEnv
-        return VisionTabletopCartesianEnv(config,**kwargs)
+        from .grasp.tabletop_cartesian_vision_env import InitialRgbdTabletopEnv, VisionTabletopCartesianEnv
+        env = InitialRgbdTabletopEnv if config.vision_initial_only else VisionTabletopCartesianEnv
+        return env(config,**kwargs)
     return TabletopCartesianEnv(config,**kwargs)

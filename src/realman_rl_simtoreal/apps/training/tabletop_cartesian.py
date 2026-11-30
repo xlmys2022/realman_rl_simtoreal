@@ -72,6 +72,36 @@ def train(args):
                            hand_eye_file=str(Path(hand_eye_file).resolve()) if hand_eye_file else None)
     if getattr(args, 'object_radius', None) is not None:
         cfg = replace(cfg, object_radius=args.object_radius)
+    estimator = getattr(args, 'vision_estimator', None)
+    smoothing = getattr(args, 'cartesian_smoothing', None)
+    action_scale = getattr(args, 'action_scale', None)
+    lift_margin = getattr(args, 'vision_lift_margin_m', None)
+    vision_initial_only = getattr(args, 'vision_initial_only', None)
+    if scene_profile == saved_environment.get('scene_profile'):
+        estimator = saved_environment.get('vision_estimator') if estimator is None else estimator
+        if smoothing is None:
+            smoothing = saved_environment.get('cartesian_smoothing')
+        if action_scale is None:
+            action_scale = saved_environment.get('action_scale')
+        if lift_margin is None:
+            lift_margin = saved_environment.get('vision_lift_margin_m')
+        if vision_initial_only is None:
+            vision_initial_only = saved_environment.get('vision_initial_only')
+    if estimator is not None:
+        cfg = replace(cfg, vision_estimator=estimator)
+    if smoothing is not None:
+        cfg = replace(cfg, cartesian_smoothing=smoothing)
+    if action_scale is not None:
+        cfg = replace(cfg, action_scale=action_scale)
+    if lift_margin is not None:
+        cfg = replace(cfg, vision_lift_margin_m=lift_margin)
+    if vision_initial_only is not None:
+        cfg = replace(cfg, vision_initial_only=vision_initial_only)
+    rebase = getattr(args, 'rebase_visual_inputs', False)
+    if rebase and (not isinstance(getattr(source,'policy',None), VisualReachGraspPPOPolicy)
+                   or cfg.scene_profile != REALMAN_TRANSFER_PROFILE
+                   or saved_environment.get('scene_profile') == cfg.scene_profile):
+        raise ValueError('Input rebasing requires a visual checkpoint from a different scene')
     vision=cfg.observation_source=='rgbd_hsv'
     visual_scratch = vision and source is None and init_reach is None
     structured=bool(init_reach or isinstance(getattr(source,'policy',None),ReachGraspPPOPolicy) or visual_scratch)
@@ -80,6 +110,16 @@ def train(args):
         raise ValueError('A visual policy cannot be silently transferred back to truth-state observations')
     visual_transfer=bool(vision and source is not None and saved_environment.get('observation_source','state')!='rgbd_hsv')
     sensor_contract=vision_contract(cfg) if vision else None
+    grasp_offset = getattr(args, 'visual_grasp_offset_m', None)
+    if grasp_offset is not None and (not vision or not 0 <= grasp_offset <= .02):
+        raise ValueError('Visual grasp offset must be between 0 and 0.02 metres in RGB-D mode')
+    visual_deadbands = {
+        'visual_xy_deadband': (getattr(args, 'visual_xy_deadband_m', None), .001, .002),
+        'visual_z_deadband': (getattr(args, 'visual_z_deadband_m', None), .0005, .001),
+    }
+    for name, (value, _, limit) in visual_deadbands.items():
+        if value is not None and (not vision or not 0 <= value <= limit):
+            raise ValueError(f'{name} must be between 0 and {limit} metres in RGB-D mode')
     vision_contract_changed=bool(vision and source is not None and saved.get('vision_contract')!=sensor_contract)
     if structured and (cfg.uses_orientation_actions or cfg.observation_pose!='table_down'):
         raise ValueError('Reach warm start supports table_down position control; use ordinary Cartesian PPO for pose control')
@@ -112,7 +152,25 @@ def train(args):
     elif structured:
         goal_features=dict(saved['cartesian_goal_features'])
         if getattr(args,'reset_goal_gate',False):goal_features.update(initial_gate_weight=80.,initial_gate_bias=-40.)
-    if vision:goal_features.update(visual_xy_deadband=.001,visual_z_deadband=.0005)
+    if vision:
+        for name, (value, default, _) in visual_deadbands.items():
+            if value is None:
+                goal_features.setdefault(name, default)
+            else:
+                goal_features[name] = value
+    if grasp_offset is not None:
+        goal_features['grasp_offset_z'] = grasp_offset
+    shift = None
+    if rebase:
+        from ...simulation.runtime.tabletop import TabletopRuntime
+        from ...tasks.grasp.tabletop_cartesian import CartesianTabletopConfig
+
+        source_config = CartesianTabletopConfig(**saved_environment)
+        source_robot = TabletopRuntime(source_config)
+        source_center = np.r_[source_config.object_xy, source_robot.table_height+source_robot.cube_half_edge]
+        target_center = np.r_[cfg.object_xy, dev.robot.table_height+dev.robot.cube_half_edge]
+        shift = (target_center-dev.robot.base_position) - (source_center-source_robot.base_position)
+        goal_features['observation_anchor'] = (np.asarray(goal_features['observation_anchor'])+shift).tolist()
     def factory():return Monitor(make_tabletop_cartesian_env(cfg))
     vector=DummyVecEnv([factory]) if args.n_envs==1 else SubprocVecEnv([factory for _ in range(args.n_envs)],start_method='fork')
     vector=VecCheckNan(vector,raise_exception=True);vector.seed(args.seed)
@@ -133,6 +191,14 @@ def train(args):
         state=json.loads((Path(args.init_model).parent/'state.json').read_text())
         if not state['completed_update']:raise ValueError('Transfer requires a completed PPO update')
         model.policy.load_state_dict(source.policy.state_dict(),strict=True)
+        if shift is not None:
+            # 一次性平移原网络的绝对位置输入。动态位移、夹距、动作和网络层均保留。
+            with torch.no_grad():
+                anchor = model.policy.features_extractor.observation_anchor
+                offset = torch.as_tensor(shift, dtype=anchor.dtype, device=anchor.device)
+                anchor.add_(offset)
+                jaw_input = model.policy.mlp_extractor.policy_net['jaw'][0]
+                jaw_input.bias.sub_(jaw_input.weight[:, :3] @ (offset / .5))
         transfer=dict(model=str(Path(args.init_model).resolve()),sha256=file_sha256(args.init_model),
                       source_steps=source.num_timesteps,source_parameter_hashes=hashes(source),optimizer_reset=True,
                       source_startup_contract=saved.get('startup_contract'),
@@ -141,6 +207,8 @@ def train(args):
                       source_contact_measurement=saved.get('contact_measurement','pad_normal_sum_v0'),
                       contact_observation_changed=saved.get('contact_measurement')!=CONTACT_MEASUREMENT,
                       source_environment=saved['environment'],source_exploration=saved.get('exploration'))
+        if shift is not None:
+            transfer['visual_input_translation_m'] = shift.tolist()
     elif not structured:
         with torch.no_grad():
             model.policy.action_net.weight.zero_();model.policy.action_net.bias.zero_()
@@ -206,7 +274,9 @@ def train(args):
         row=dict(step=step,optimizer_steps=optimizer_steps(model),episodes=len(audit.episodes),
                  recent_success=float(np.mean([e['success'] for e in audit.episodes[-100:]])) if audit.episodes else None)
         if measure:
-            result=evaluate(model,config,[340000],environment=dev)
+            transfer_scene=cfg.scene_profile==REALMAN_TRANSFER_PROFILE
+            # 迁移评估每次走完整物理复位，避免训练缓存掩盖接触与保持阶段的敏感性。
+            result=evaluate(model,config,[340000],environment=None if transfer_scene else dev,compact=transfer_scene)
             write_json(checkpoint/'evaluation.json',result);row['evaluation']=result['summary']
         stages.append(row);write_json(folder/'stages.json',stages)
         print('step',step,'stage',args.stage,'train',row['recent_success'],'eval',row.get('evaluation',{}).get('success_rate'),

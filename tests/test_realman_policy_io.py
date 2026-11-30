@@ -19,11 +19,63 @@ from realman_rl_simtoreal.simulation.physics.grasp_metrics import CONTACT_MEASUR
 from realman_rl_simtoreal.simulation.runtime.observation_presets import startup_contract
 from realman_rl_simtoreal.tasks.grasp.tabletop_cartesian import CartesianTabletopConfig
 from realman_rl_simtoreal.tasks.grasp.tabletop_policy_io import (
-    JAW_WIDTH_SCALE_M, VisualPolicyProprioception, action_contract, decode_cartesian_action,
+    JAW_WIDTH_SCALE_M, VisualPolicyObserver, VisualPolicyProprioception, action_contract,
+    decode_cartesian_action, vision_contract,
 )
 
 
 class TestPolicyAction(unittest.TestCase):
+    def test_initial_rgbd_only_propagates_tcp_when_jaw_supports_the_grasp(self):
+        cfg = CartesianTabletopConfig(scene_profile='realman_transfer', vision_initial_only=True)
+        self.assertTrue(CartesianTabletopConfig(**cfg.to_dict()).vision_initial_only)
+        self.assertFalse(cfg.with_scene('legacy').vision_initial_only)
+        observer = VisualPolicyObserver(cfg)
+        center = np.array([.33, -.01, -.03])
+        tcp = center + [0., 0., .003]
+        sample = VisualPolicyProprioception(0., tcp, np.zeros(3), .06, 0., .06, tcp, 1.)
+        visual = dict(position_m=center, velocity_m_s=np.zeros(3), normal=np.array([0., 0., 1.]),
+                      confidence=1., visible=True, age=0., expired=False)
+        with self.assertRaisesRegex(ValueError, 'fresh'):
+            observer.observe(sample, dict(visual, visible=False))
+        observer.observe(sample, visual)
+        self.assertFalse(observer.needs_camera)
+        self.assertIsNone(observer.grasp_tcp_m)
+        closed = replace(sample, gripper_width_m=.02, jaw_reference_m=.002)
+        observer.observe(replace(closed, timestamp_s=.05), None)
+        observer.observe(replace(closed, timestamp_s=.1), None)
+        self.assertIsNotNone(observer.grasp_tcp_m)
+        raised_tcp = tcp + [0., 0., .01]
+        observer.observe(replace(closed, timestamp_s=.15, tcp_base_m=raised_tcp), None)
+        np.testing.assert_allclose(observer.visual_state['position_m'], center + [0.,0.,.01])
+        self.assertEqual(observer.visual_state['object_estimate_source'], 'tcp_with_grip')
+        with self.assertRaisesRegex(ValueError, 'interrupted'):
+            observer.observe(replace(closed, timestamp_s=.6), None)
+        for stamp in (.2, .25, .3):
+            observer.observe(replace(sample, timestamp_s=stamp, tcp_base_m=raised_tcp), None)
+            if observer.visual_state['expired']:
+                break
+        self.assertTrue(observer.visual_state['expired'])
+        observer.reset()
+        self.assertTrue(observer.needs_camera)
+        self.assertIsNone(observer.grasp_tcp_m)
+
+    def test_near_face_config_shares_perception_and_only_raises_the_visual_goal(self):
+        config = CartesianTabletopConfig(scene_profile='realman_transfer',
+                                         vision_estimator='near_faces', vision_lift_margin_m=.0015)
+        interface = RealVisualPolicyIO(config)
+        env = make_tabletop_cartesian_env(config)
+        self.addCleanup(env.close)
+        self.assertEqual(type(env.tracker.detector), type(interface.tracker.detector))
+        self.assertTrue(interface.tracker.detector.compensate_tilt and env.tracker.detector.compensate_tilt)
+        sample = VisualPolicyProprioception(0., np.zeros(3), np.zeros(3), .06, 0., .06, np.zeros(3), 1.)
+        visual = dict(position_m=np.array([.33, 0., -.03]), velocity_m_s=np.zeros(3),
+                      normal=np.array([0., 0., 1.]), confidence=1., visible=True, age=0.)
+        observation = interface.observer.observe(sample, visual)
+        self.assertEqual((observation.shape, env.action_space.shape), ((29,), (4,)))
+        self.assertAlmostEqual(np.sinh(observation[11])*.01, .0315)
+        self.assertAlmostEqual(config.lift_height-config.height_tolerance, .028)
+        self.assertEqual(vision_contract(config)['visual_lift_margin_m'], .0015)
+
     def test_randomization_stays_in_the_audited_d435_startup_area(self):
         self.assertEqual(CartesianTabletopConfig(scene_profile='realman_transfer', object_radius=.02).object_radius, .02)
         with self.assertRaisesRegex(ValueError, 'fixed D435 observation pose'):
@@ -86,8 +138,8 @@ class TestPolicySources(unittest.TestCase):
         self.obs, self.info = self.env.reset(seed=997100)
         self.interface = RealVisualPolicyIO(self.config)
 
-    def sample(self):
-        env = self.env
+    def sample(self, env=None):
+        env = self.env if env is None else env
         position, rotation = env.camera.base_pose()
         gripper = env.robot.get_gripper_state()
         return VisualPolicyProprioception(env.robot.data.time, rotation.T @ (env.robot.tcp_pose()[0]-position),
@@ -152,6 +204,26 @@ class TestPolicySources(unittest.TestCase):
             self.interface.observation(replace(sample, timestamp_s=sample.timestamp_s-.01))
         with self.assertRaisesRegex(ValueError, 'expired'):
             self.interface.observation(replace(sample, timestamp_s=sample.timestamp_s+self.config.vision_timeout+.01))
+
+    def test_initial_profile_replays_one_frame_on_both_sides_beyond_camera_timeout(self):
+        cfg = replace(self.config, vision_initial_only=True, vision_estimator='near_faces')
+        env = make_tabletop_cartesian_env(cfg)
+        self.addCleanup(env.close)
+        shadow = RealVisualPolicyIO(cfg)
+        obs, info = env.reset(seed=997100)
+        frame = env.camera.frame
+        self.assertTrue(info['vision']['detected'] and info['vision']['captured_this_step'])
+        shadow.ingest_frame(frame)
+        np.testing.assert_array_equal(shadow.observation(self.sample(env)), obs)
+        self.assertIsNone(shadow.ingest_frame(replace(frame, rgb=np.zeros_like(frame.rgb), timestamp=frame.timestamp+.01)))
+        with patch.object(env.camera, 'capture', side_effect=AssertionError('unexpected policy RGB-D capture')):
+            for _ in range(8):
+                obs, _, end, truncated, info = env.step(np.zeros(4, dtype=np.float32))
+                self.assertFalse(end or truncated)
+                self.assertFalse(info['vision']['detected'] or info['vision']['captured_this_step'])
+                np.testing.assert_array_equal(shadow.observation(self.sample(env)), obs)
+        self.assertGreater(info['vision']['camera_frame_age_seconds'], cfg.vision_timeout)
+        self.assertEqual(info['vision']['age_seconds'], 0.)
 
 
 if __name__ == '__main__':

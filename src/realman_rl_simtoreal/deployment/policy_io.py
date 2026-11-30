@@ -3,9 +3,11 @@
 import numpy as np
 
 from ..hardware.realman_config import REALMAN_TABLETOP
-from ..perception.rgbd import RgbdFrame, UprightCubeDetector, VisualTracker
+from ..perception.rgbd import RgbdFrame
 from ..simulation.runtime.observation_presets import REALMAN_TRANSFER_PROFILE
-from ..tasks.grasp.tabletop_policy_io import VisualPolicyObserver, VisualPolicyProprioception, decode_cartesian_action
+from ..tasks.grasp.tabletop_policy_io import (
+    VisualPolicyObserver, VisualPolicyProprioception, decode_cartesian_action, make_visual_tracker,
+)
 
 
 class RealVisualPolicyIO:
@@ -19,9 +21,7 @@ class RealVisualPolicyIO:
         if config.scene_profile != REALMAN_TRANSFER_PROFILE:
             raise ValueError('RealVisualPolicyIO requires the realman_transfer scene contract')
         self.config = config
-        detector = UprightCubeDetector(edge_m=config.vision_cube_size,
-                                       hsv_low=config.vision_hsv_low, hsv_high=config.vision_hsv_high)
-        self.tracker = VisualTracker(detector, timeout=config.vision_timeout)
+        self.tracker = make_visual_tracker(config)
         self.observer = VisualPolicyObserver(config)
 
     def reset(self):
@@ -30,6 +30,8 @@ class RealVisualPolicyIO:
 
     def ingest_frame(self, frame: RgbdFrame):
         """加入已按实测标定变换到 Base 的对齐帧。时间戳与本体数据共用主机时钟。"""
+        if not self.observer.needs_camera:
+            return None
         if (frame.depth_m.shape != (self.config.vision_height, self.config.vision_width)
                 or not np.allclose(frame.intrinsics, REALMAN_TABLETOP.camera_intrinsics, atol=.001, rtol=0)):
             raise ValueError('RGB-D stream does not match the calibrated D435 profile')
@@ -44,13 +46,18 @@ class RealVisualPolicyIO:
         open_gap = REALMAN_TABLETOP.gripper_measured_open_gap_m
         if not (0 <= sample.gripper_width_m <= open_gap and 0 <= sample.jaw_reference_m <= open_gap):
             raise ValueError('Real gripper telemetry must use the measured gap range in metres')
-        capture = self.tracker.last_capture
-        if capture is None or capture > sample.timestamp_s:
-            raise ValueError('Policy observation requires an earlier RGB-D frame in the same clock domain')
-        visual = self.tracker.state(sample.timestamp_s)
-        if visual['expired']:
-            raise ValueError('RGB-D target expired; acquire a new valid observation')
-        return self.observer.observe(sample, visual)
+        visual = None
+        if self.observer.needs_camera:
+            capture = self.tracker.last_capture
+            if capture is None or capture > sample.timestamp_s:
+                raise ValueError('Policy observation requires an earlier RGB-D frame in the same clock domain')
+            visual = self.tracker.state(sample.timestamp_s)
+            if visual['expired']:
+                raise ValueError('RGB-D target expired; acquire a new valid observation')
+        observation = self.observer.observe(sample, visual)
+        if self.observer.visual_state['expired']:
+            raise ValueError('Measured jaw opening no longer supports the grasp estimate')
+        return observation
 
     def decode_action(self, action, previous_jaw_reference_m=None):
         """将动作解释成 Base 增量和米制开口请求。请求需经独立的执行保护与人工确认。"""

@@ -41,7 +41,8 @@ class Recorder:
             q=debug['measurement']['object_position_base_m'];caption+=f' | RGB-D base=({q[0]:.3f}, {q[1]:.3f}, {q[2]:.3f}) m'
         draw.text((10,60),caption,fill='white',font=self.font)
         draw.text((660,104),'HSV binary mask' if debug else 'Top view',fill='white',font=self.font)
-        draw.text((660,345),'Policy RGB input' if debug else 'Wrist camera (simulation convention)',fill='white',font=self.font)
+        camera_label = 'Initial RGB snapshot' if robot.config.vision_initial_only else 'Policy RGB input'
+        draw.text((660,345),camera_label if debug else 'Wrist camera (simulation convention)',fill='white',font=self.font)
         self.frames.append(frame)
     def save(self,path):
         path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)

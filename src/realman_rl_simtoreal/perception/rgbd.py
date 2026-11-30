@@ -80,10 +80,11 @@ class OrangeCubeDetector:
     detect 结合最大连通域和米制点云估计表面和中心。mask 保存最新候选连通域。
     """
     def __init__(self,*,edge_m=.02,hsv_low=(3,175,50),hsv_high=(25,255,255),minimum_pixels=8,
-                 hsv_ranges=None):
+                 hsv_ranges=None,compensate_tilt=False):
         if not .005<=edge_m<=.1 or minimum_pixels<4:raise ValueError('Invalid cube or component size')
         self.edge_m=edge_m;self.low=tuple(hsv_low);self.high=tuple(hsv_high);self.minimum_pixels=minimum_pixels
         self.hsv_ranges = None if hsv_ranges is None else tuple(hsv_ranges)
+        self.compensate_tilt = compensate_tilt
         if self.hsv_ranges == ():
             raise ValueError('At least one HSV range is required')
         self.mask=None
@@ -137,6 +138,18 @@ class OrangeCubeDetector:
                 fitted=vectors[-1]
                 if fitted[2]<0:fitted=-fitted
                 if fitted[2]>.85:normal=fitted;plane_confidence=1.
+        if self.compensate_tilt and .90 < normal[2] < .998:
+            # 夹持时拟合法向的 Z 分量曾降到约 0.94。此时继续用测得的顶面重算
+            # 近侧面边界，避免切回水平估计时方块中心突然跳变。
+            axis_x = np.array([1., 0., 0.]) - normal[0]*normal
+            axis_x /= np.linalg.norm(axis_x)
+            basis = np.column_stack((axis_x, np.cross(normal, axis_x), normal))
+            aligned = points @ basis
+            low, high = np.percentile(aligned[:, :2], [1, 99], axis=0)
+            if np.all(high-low <= self.edge_m*1.5):
+                near_positive = (camera @ basis)[:2] >= np.median(aligned[:, :2], axis=0)
+                center_xy = np.where(near_positive, high-self.edge_m/2, low+self.edge_m/2)
+                position = basis @ np.r_[center_xy, np.percentile(aligned[:, 2], 90)-self.edge_m/2]
         confidence=float(min(1.,len(points)/40)*(.7+.3*plane_confidence))
         return CubeMeasurement(position,normal,confidence,len(points),centroid,frame.timestamp)
 

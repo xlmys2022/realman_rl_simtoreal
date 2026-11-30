@@ -58,6 +58,9 @@ class CartesianTabletopConfig:
     workspace_high: tuple = (.65, .3, 1.5)
     scene_profile: str = "legacy"
     hand_eye_file: str | None = None
+    vision_estimator: str | None = None
+    vision_lift_margin_m: float = 0.
+    vision_initial_only: bool = False
 
     def __post_init__(self):
         import numpy as np
@@ -65,6 +68,12 @@ class CartesianTabletopConfig:
             raise ValueError(f"Unknown tabletop scene profile: {self.scene_profile}")
         nominal = self.scene_profile != "legacy"
         transfer = self.scene_profile == REALMAN_TRANSFER_PROFILE
+        if not 0 <= self.vision_lift_margin_m <= .005 or (self.vision_lift_margin_m and not transfer):
+            raise ValueError('A visual lift margin of up to 0.005 m requires realman_transfer')
+        if self.vision_estimator is not None and (not transfer or self.vision_estimator != 'near_faces'):
+            raise ValueError('near_faces is available for realman_transfer')
+        if not isinstance(self.vision_initial_only, bool) or (self.vision_initial_only and not transfer):
+            raise ValueError('Initial-only RGB-D requires the fixed-pose realman_transfer scene')
         if self.observation_source is None:
             object.__setattr__(self, 'observation_source', 'rgbd_hsv' if transfer else 'state')
         if self.object_xy is None:
@@ -171,6 +180,12 @@ class CartesianTabletopConfig:
             del values['scene_profile']
         if self.hand_eye_file is None:
             del values['hand_eye_file']
+        if self.vision_estimator is None:
+            del values['vision_estimator']
+        if not self.vision_lift_margin_m:
+            del values['vision_lift_margin_m']
+        if not self.vision_initial_only:
+            del values['vision_initial_only']
         return values
 
     def with_scene(self, scene_profile, *, hand_eye_file=None):
@@ -183,7 +198,8 @@ class CartesianTabletopConfig:
         reset_xy = REALMAN_TRANSFER_PROFILE in (scene_profile, self.scene_profile)
         return replace(self, scene_profile=scene_profile, hand_eye_file=hand_eye_file and str(hand_eye_file),
                        vision_period=None, vision_hsv_low=None, vision_hsv_high=None,
-                       object_xy=None if reset_xy else self.object_xy)
+                       object_xy=None if reset_xy else self.object_xy, vision_estimator=None,
+                       vision_lift_margin_m=0., vision_initial_only=False)
 
 
 # Curriculum changes completion criteria only; startup and action authority are unchanged.

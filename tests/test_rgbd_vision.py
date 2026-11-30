@@ -11,15 +11,19 @@ from realman_rl_simtoreal.perception.rgbd import RgbdFrame,OrangeCubeDetector,Vi
 from realman_rl_simtoreal.paths import PROJECT_ROOT as ROOT
 
 
-def synthetic_cube(center=(.04,0,.05),timestamp=0.,occlude=False):
+def synthetic_cube(center=(.04,0,.05),timestamp=0.,occlude=False,tilt_rad=0.):
     """Analytical RGB-D ray/box rendering; truth is fixture generation only."""
     w,h=160,120;f=200.
     intrinsic=np.array([[f,0,(w-1)/2],[0,f,(h-1)/2],[0,0,1.]])
     pose=np.eye(4);pose[:3,:3]=np.diag([1.,-1.,-1.]);pose[:3,3]=[.02,.04,.3]
     v,u=np.mgrid[:h,:w];rays=np.stack([(u-intrinsic[0,2])/f,(v-intrinsic[1,2])/f,np.ones((h,w))],axis=-1)@pose[:3,:3].T
-    origin=pose[:3,3];lo=np.asarray(center)-.01;hi=np.asarray(center)+.01
+    origin=pose[:3,3]
+    c,s=np.cos(tilt_rad),np.sin(tilt_rad)
+    rotation=np.array([[1.,0,0],[0,c,-s],[0,s,c]])
+    local_origin=(origin-center)@rotation
+    local_rays=rays@rotation
     with np.errstate(divide='ignore',invalid='ignore'):
-        lower=(lo-origin)/rays;upper=(hi-origin)/rays
+        lower=(-.01-local_origin)/local_rays;upper=(.01-local_origin)/local_rays
     near=np.minimum(lower,upper).max(axis=-1);far=np.maximum(lower,upper).min(axis=-1)
     hit=(far>=near)&(near>0)
     rgb=np.full((h,w,3),[122,82,46],dtype=np.uint8);rgb[hit]=[230,89,25]
@@ -71,6 +75,15 @@ class RgbdPerceptionTests(unittest.TestCase):
         found=OrangeCubeDetector().detect(occluded)
         self.assertIsNotNone(found)
         np.testing.assert_allclose(found.position_m,[.04,0,.05],atol=.0008)
+
+    def test_visible_faces_recover_center_at_grasp_tilt(self):
+        center=(.04,0,.05)
+        frame=synthetic_cube(center,tilt_rad=-np.arccos(.94))
+        found=OrangeCubeDetector(compensate_tilt=True).detect(frame)
+        self.assertIsNotNone(found)
+        self.assertGreater(found.normal[2],.90)
+        self.assertLess(found.normal[2],.95)
+        np.testing.assert_allclose(found.position_m,center,atol=.001)
 
     def test_missing_colour_or_depth_does_not_fabricate_a_pose(self):
         detector=OrangeCubeDetector();frame=synthetic_cube()
