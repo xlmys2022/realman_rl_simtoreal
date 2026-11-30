@@ -43,6 +43,8 @@ FK 报告保留名义 SDK 的差异，并独立比较同一组关节角下的控
 
 通过 `--scene-profile realman_transfer` 可选择实测装配、固定俯视观察位和同源 RGB-D 感知。训练选项 `--vision-initial-only` 支持开局定位，随后由原纯 PPO 网络和本体观测执行抓取。仿真和真机影子运行共用 29 维观测及 4 维动作编解码。[纯 PPO 迁移训练、评估与回放](docs/realman_ppo_transfer.md)
 
+部署检查点可用真实视觉录像与同步米制本体数据进行影子回放。现场静止遥测检查和夹爪开口实测格式见交接文档。[纯 PPO 真机交接](docs/realman_ppo_deployment.md)
+
 桌面抓取可显式选择 `--scene-profile realman_nominal`，使用 40 mm 基座垫高、256 mm TCP、独立连接件代理与 D435 内参。实测手眼矩阵可用 `realman_hand_eye` 单独试验。[安装依据、冻结权重评估与训练命令](docs/realman_installation.md)
 
 ## 腕部 RGB-D 视觉完整抓取

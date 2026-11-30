@@ -1,7 +1,7 @@
 """将桌面抓取环境给出的 TCP 增量转为受工作空间、关节速率和碰撞约束的关节参考值。"""
 import numpy as np
 import mujoco
-from .cartesian_request import limit_tcp_request
+from .cartesian_request import limit_tcp_request, project_tcp_reference
 from .kinematics import rotation_vector
 
 
@@ -47,19 +47,15 @@ class CartesianController:
         turn=np.zeros(3) if delta_rotation is None else np.asarray(delta_rotation,dtype=float)
         if turn.shape!=(3,) or not np.isfinite(turn).all():raise ValueError('A finite Cartesian rotation delta is required')
         actual,actual_rotation=robot.tcp_pose()
-        requested=self.reference+delta
+        requested,candidate,workspace_limited=project_tcp_reference(
+            self.reference,actual,delta,smoothing=c.cartesian_smoothing,max_lag_m=c.max_reference_lag,
+            workspace_low_m=np.asarray(c.workspace_low),workspace_high_m=np.asarray(c.workspace_high))
         requested_rotation=rotation_matrix(turn)@self.orientation
         candidate_rotation=rotation_matrix(c.cartesian_smoothing*turn)@self.orientation
         angular_lag=rotation_vector(candidate_rotation,actual_rotation)
         angle=np.linalg.norm(angular_lag)
         if delta_rotation is not None and angle>c.max_rotation_lag:
             candidate_rotation=rotation_matrix(angular_lag*c.max_rotation_lag/angle)@actual_rotation
-        candidate=(1-c.cartesian_smoothing)*self.reference+c.cartesian_smoothing*requested
-        lag=candidate-actual;norm=np.linalg.norm(lag)
-        if norm>c.max_reference_lag:candidate=actual+lag*(c.max_reference_lag/norm)
-        clipped=np.clip(candidate,np.asarray(c.workspace_low),np.asarray(c.workspace_high))
-        workspace_limited=not np.array_equal(candidate,clipped)
-        candidate=clipped
         self.last_fraction=0.;self.last_reason='no_bounded_solution'
         start=robot.get_joint_state()['reference_rad']
         target=start.copy();accepted=self.reference.copy();accepted_rotation=self.orientation.copy()

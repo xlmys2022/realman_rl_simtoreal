@@ -10,11 +10,14 @@ import sys
 from realman_rl_simtoreal.apps.cli.real_hardware import add_arm_arguments, print_json
 from realman_rl_simtoreal.deployment.calibration import DEFAULT_CALIBRATION, load_calibration
 from realman_rl_simtoreal.deployment.grasp_config import grasp_site, gripper_opening_limits, motion_limits, read_site
+from realman_rl_simtoreal.deployment.ppo_preflight import collect_ppo_preflight, validate_ppo_site
+from realman_rl_simtoreal.deployment.ppo_shadow import DEFAULT_PPO_CHECKPOINT, RealPPOShadow
 from realman_rl_simtoreal.deployment.real_grasp import (
     GRASP_STAGES, check_tcp_path, execute_grasp, inspect_grasp_observation, plan_grasp, requested_grasp_stages,
 )
 from realman_rl_simtoreal.deployment.vision import RealCubeLocalizer
 from realman_rl_simtoreal.hardware.realman import RealManArm, RealManGripper
+from realman_rl_simtoreal.hardware.realman_config import REALMAN_TABLETOP
 from realman_rl_simtoreal.hardware.realsense import RealSenseCamera
 
 
@@ -55,6 +58,29 @@ def survey(args, calibration, data):
     return 0
 
 
+def ppo_preflight(args, calibration, data):
+    policy = RealPPOShadow(args.model, cycle_tolerance_s=0.)
+    # 仅核验现场配置和准备位。沿用已有阶段上限，预检不会打开运动入口。
+    site = grasp_site(data, calibration, until="open")
+    validate_ppo_site(policy, site, calibration)
+    print_json({"command": "ppo", "site": str(args.site), "calibration": str(calibration.path),
+                "calibration_sha256": calibration.checksum(), "checkpoint_sha256": policy.checkpoint_sha256,
+                "approved_site_stage": data.get("max_grasp_stage", "lift"),
+                "scope": "read_only", "motion_enabled": False, "ready_for_live_motion": False})
+    if args.validate_site:
+        return 0
+    config = policy.config
+    with RealManArm(args.ip, port=args.port, timeout_ms=args.arm_timeout_ms,
+                    limits=site.motion, enable_motion=False) as arm:
+        gripper = RealManGripper(arm, limits=site.gripper)
+        with RealSenseCamera(serial=calibration.camera_serial, width=config.vision_width,
+                             height=config.vision_height, fps=REALMAN_TABLETOP.camera_fps,
+                             timeout_ms=args.camera_timeout_ms) as camera:
+            report = collect_ppo_preflight(policy, site, calibration, arm, gripper, camera, warm_up=warm_up_vision)
+    print_json(report)
+    return 0 if report["observation_pose_accepted"] and report["final_frame_accepted"] else 2
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -69,9 +95,13 @@ def main(argv=None):
     survey_pose = commands.add_parser("survey", help="只读采集固定俯视观察位的可见性和偏差")
     survey_pose.set_defaults(execute=False, validate_site=False)
     survey_pose.add_argument("--max-spread-mm", type=float, default=3., help="只读采样的中心离散限值（mm）")
-    for vision_command in (grasp, survey_pose):
+    ppo = commands.add_parser("ppo", help="按现有现场配置只读预检 PPO 交接条件")
+    ppo.set_defaults(execute=False)
+    ppo.add_argument("--model", type=Path, default=DEFAULT_PPO_CHECKPOINT)
+    ppo.add_argument("--validate-site", action="store_true", help="仅校验文件，离线退出")
+    for vision_command in (grasp, survey_pose, ppo):
         vision_command.add_argument("--camera-timeout-ms", type=int, default=2000)
-    for command in (move, open_jaw, grasp, survey_pose):
+    for command in (move, open_jaw, grasp, survey_pose, ppo):
         add_arm_arguments(command, required=command is survey_pose)
         command.add_argument("--site", type=Path, required=True, help="经现场验收的抓取 JSON")
         command.add_argument("--calibration", type=Path, default=DEFAULT_CALIBRATION)
@@ -92,6 +122,8 @@ def main(argv=None):
             print_json({"command": "survey", "calibration": str(calibration.path),
                         "calibration_sha256": calibration.checksum(), "motion_enabled": False})
             return survey(args, calibration, data)
+        if args.command == "ppo":
+            return ppo_preflight(args, calibration, data)
         if args.command == "grasp":
             requested_grasp_stages(args.until, args.checkpoint)
             site = grasp_site(data, calibration, until=args.until)
