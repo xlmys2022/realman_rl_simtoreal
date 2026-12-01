@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "gripper_model": "EG2-4C2",
+  "source": {
+    "type": "field_measurement",
+    "record": "outputs/validation/realman_ppo_deployment/field_gripper_evidence_20261130.json"
+  },
+  "samples": {
+    "opening": "reuse_closing",
+    "closing": [
+      {"gap_m": 0.001, "feedback_raw": 18, "command_raw": 20},
+      {"gap_m": 0.011, "feedback_raw": 148, "command_raw": 150},
+      {"gap_m": 0.022, "feedback_raw": 299, "command_raw": 300},
+      {"gap_m": 0.033, "feedback_raw": 448, "command_raw": 450},
+      {"gap_m": 0.0475, "command_raw": 650},
+      {"gap_m": 0.061, "feedback_raw": 849, "command_raw": 850},
+      {"gap_m": 0.068, "feedback_raw": 949, "command_raw": 950}
+    ]
+  }
+}

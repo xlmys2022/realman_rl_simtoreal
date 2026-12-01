@@ -161,11 +161,11 @@ class ArmTests(unittest.TestCase):
         self.client.rm_movel.assert_not_called()
         self.client.rm_set_arm_stop.assert_not_called()
 
-    def translated_state(self, first, *, time_offset):
+    def translated_state(self, first, *, time_offset, dx_m=0.005):
         pose = first.controller_pose_m_rad.copy()
-        pose[0] += 0.005
+        pose[0] += dx_m
         flange = first.T_base_flange.copy()
-        flange[0, 3] += 0.005
+        flange[0, 3] += dx_m
         return replace(first, controller_pose_m_rad=pose, T_base_flange=flange,
                        request_start_s=first.request_start_s + time_offset,
                        request_end_s=first.request_end_s + time_offset)
@@ -181,6 +181,26 @@ class ArmTests(unittest.TestCase):
         self.assertEqual(args[1:], (3, 0, 0, 0))
         self.confirm.assert_called_once()
         self.client.rm_set_arm_stop.assert_not_called()
+
+    def test_submillimeter_move_requires_explicit_tolerance_and_confirmation(self):
+        with self.arm(motion=True) as arm:
+            first = arm.read_state()
+            last = self.translated_state(first, time_offset=0.05, dx_m=0.0002)
+            target = (last.T_base_flange @ self.limits.T_flange_tcp)[:3, 3]
+            with patch.object(arm, "read_state", return_value=first):
+                self.assertIs(arm.move_linear_tcp(target, speed_pct=1), first)
+                self.client.rm_movel.assert_not_called()
+                self.confirm.return_value = False
+                with self.assertRaises(MotionSafetyError):
+                    arm.move_linear_tcp(target, speed_pct=1, position_tolerance_m=0.00005)
+                self.client.rm_movel.assert_not_called()
+            self.confirm.return_value = True
+            report = Mock()
+            with patch.object(arm, "read_state", side_effect=(first, first, last)):
+                self.assertIs(arm.move_linear_tcp(target, speed_pct=1, position_tolerance_m=0.00005,
+                                                  report=report), last)
+        self.client.rm_movel.assert_called_once()
+        np.testing.assert_allclose(report.call_args.args[0]["measured_delta_m"], [0.0002, 0., 0.])
 
     def test_live_grip_plus_pose_is_used_without_applying_tcp_twice(self):
         self.client.rm_get_current_tool_frame.return_value = (0, {"name": "Grip_plus", "pose": [0, 0, .10, 0, 0, 0]})

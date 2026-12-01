@@ -1,0 +1,11 @@
+{
+  "motion": {
+    "workspace_min_m": [0.3145, -0.0244, 0.0250],
+    "workspace_max_m": [0.3810, -0.0069, 0.0480],
+    "max_speed_pct": 1,
+    "max_linear_speed_m_s": 0.005,
+    "max_step_m": 0.070,
+    "completion_timeout_s": 45,
+    "max_path_error_m": 0.001
+  }
+}

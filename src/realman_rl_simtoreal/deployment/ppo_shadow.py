@@ -24,7 +24,7 @@ DEFAULT_PPO_CHECKPOINT = (
 class RealPPOShadow:
     """用同源编解码跑一个回合。参考和 IK 反馈由调用端实际提供。"""
 
-    def __init__(self, checkpoint, *, cycle_tolerance_s):
+    def __init__(self, checkpoint, *, cycle_tolerance_s, max_skipped_cycles=0):
         from ..rl.ppo_cartesian import hashes, load
         from ..rl.vision_policy import VisualReachGraspNetworks, VisualReachGraspPPOPolicy
 
@@ -44,9 +44,14 @@ class RealPPOShadow:
             raise ValueError('检查点参数与训练状态记录不一致')
         if not 0 <= cycle_tolerance_s < self.config.control_period / 2:
             raise ValueError('采样抖动限值必须小于半个策略周期')
+        if (type(max_skipped_cycles) is not int or max_skipped_cycles < 0
+                or (max_skipped_cycles and (max_skipped_cycles + 1) * self.config.control_period
+                    + 2 * cycle_tolerance_s > self.config.vision_timeout)):
+            raise ValueError('允许跳过的反馈周期超出初始视觉估计的有效时间')
         self.checkpoint_sha256 = file_sha256(self.checkpoint)
         self.calibration = load_calibration(self.config.hand_eye_file or DEFAULT_CALIBRATION)
         self.cycle_tolerance_s = cycle_tolerance_s
+        self.max_skipped_cycles = max_skipped_cycles
         from ..simulation.runtime.tabletop import TabletopRuntime
 
         scene = TabletopRuntime(self.config)
@@ -67,7 +72,17 @@ class RealPPOShadow:
         self._last_timestamp_s = None
         self._cycle = 0
         self._ended = False
+        self._has_start_frame = False
         self._start_confirmed_by_sample = False
+
+    def prepare_start_frame(self, frame, *, reuse_detection=False):
+        """在取首条实时本体样本前锁存已配对的检测，避免占用第一个控制周期。"""
+        if self._epoch_s is not None or self._ended or self._has_start_frame:
+            raise ValueError('开始新回合前需重置策略')
+        if self.interface.ingest_frame(frame, reuse_detection=reuse_detection) is None:
+            self._ended = True
+            raise ValueError('首帧未检测到有效方块')
+        self._has_start_frame = True
 
     def start(self, frame, sample, *, tcp_rotation_base):
         """用一个已配对的静止帧开启回合，返回第一条请求。"""
@@ -77,14 +92,16 @@ class RealPPOShadow:
         if rotation.shape != (3, 3) or not np.allclose(rotation, self.start_rotation_base, atol=.005, rtol=0):
             self._ended = True
             raise ValueError('起始腕姿与训练观察位不一致')
-        if self.interface.ingest_frame(frame) is None:
+        if frame is not None:
+            self.prepare_start_frame(frame)
+        if not self._has_start_frame:
             self._ended = True
-            raise ValueError('首帧未检测到有效方块')
+            raise ValueError('第一步需要配对的 RGB-D 帧')
         self._start_confirmed_by_sample = True
         return self.step(sample)
 
     def step(self, sample):
-        """按 50 ms 时钟消费一条本体样本。错过周期即结束本回合。"""
+        """按固定时钟消费实测样本。真机可显式允许有限的缺测周期。"""
         from ..rl.ppo_cartesian import deterministic_action
         if self._ended:
             raise ValueError('影子回合已结束，重新定位后再运行')
@@ -100,15 +117,24 @@ class RealPPOShadow:
                 if not np.isclose(sample.jaw_reference_m, self.config.initial_width, atol=1e-6, rtol=0):
                     raise ValueError('首条夹爪逻辑参考必须与检查点初始开口一致')
                 self._epoch_s = stamp
-            target_s = self._epoch_s + self._cycle * self.config.control_period
-            if ((self._last_timestamp_s is not None and stamp <= self._last_timestamp_s)
+            period = self.config.control_period
+            cycle = round((stamp - self._epoch_s) / period)
+            target_s = self._epoch_s + cycle * period
+            elapsed = None if self._last_timestamp_s is None else stamp - self._last_timestamp_s
+            if (not 0 <= cycle - self._cycle <= self.max_skipped_cycles
+                    or (elapsed is not None and elapsed <= 0.)
                     or abs(stamp - target_s) > self.cycle_tolerance_s + 1e-9):
                 raise ValueError('本体样本偏离策略固定时钟，重新定位后再运行')
-            observation = self.interface.observation(sample)
             observer = self.interface.observer
-            elapsed = None if self._last_timestamp_s is None else stamp - self._last_timestamp_s
+            if cycle > self._cycle:
+                if elapsed is None or elapsed > self.config.vision_timeout:
+                    raise ValueError('本体样本间隔超出初始估计有效时间')
+                # 缺测期间的持续夹持无法核验，从恢复后的新测量重新累计。
+                observer.hold_s = 0.
+                observer.last_timestamp_s = stamp
+            observation = self.interface.observation(sample)
             self._last_timestamp_s = stamp
-            result = dict(cycle=self._cycle, timestamp_s=stamp, scheduled_s=target_s,
+            result = dict(cycle=cycle, timestamp_s=stamp, scheduled_s=target_s,
                           timing_error_s=stamp-target_s, actual_step_dt_s=elapsed,
                           estimate_hold_s=observer.hold_s, physical_success=None,
                           estimate_base_m=observer.visual_state['position_m'].tolist(),
@@ -116,7 +142,7 @@ class RealPPOShadow:
             if observer.hold_s + 1e-9 >= self.config.hold_seconds + self.config.vision_hold_margin:
                 self._ended = True
                 return dict(result, status='hold_estimated_requires_independent_confirmation')
-            if self._cycle >= self.config.max_steps:
+            if cycle >= self.config.max_steps:
                 self._ended = True
                 return dict(result, status='time_limit')
             raw = deterministic_action(self.model, observation)
@@ -129,7 +155,7 @@ class RealPPOShadow:
                 sample.tcp_reference_base_m, sample.tcp_base_m, request.tcp_delta_m,
                 smoothing=self.config.cartesian_smoothing, max_lag_m=self.config.max_reference_lag,
                 workspace_low_m=self._workspace_low_m, workspace_high_m=self._workspace_high_m)
-            self._cycle += 1
+            self._cycle = cycle + 1
             return dict(result, status='policy_request', raw_action=raw.tolist(), action=action.tolist(),
                         tcp_delta_base_m=request.tcp_delta_m.tolist(), jaw_target_m=request.jaw_width_m,
                         sim_envelope_ik_candidate_base_m=candidate.tolist(), sim_workspace_limited=limited)

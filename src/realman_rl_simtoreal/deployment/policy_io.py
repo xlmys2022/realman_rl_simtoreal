@@ -28,13 +28,21 @@ class RealVisualPolicyIO:
         self.tracker.reset()
         self.observer.reset()
 
-    def ingest_frame(self, frame: RgbdFrame):
+    def ingest_frame(self, frame: RgbdFrame, *, reuse_detection=False):
         """加入已按实测标定变换到 Base 的对齐帧。时间戳与本体数据共用主机时钟。"""
         if not self.observer.needs_camera:
             return None
         if (frame.depth_m.shape != (self.config.vision_height, self.config.vision_width)
                 or not np.allclose(frame.intrinsics, REALMAN_TABLETOP.camera_intrinsics, atol=.001, rtol=0)):
             raise ValueError('RGB-D stream does not match the calibrated D435 profile')
+        if reuse_detection:
+            measurement = self.tracker.measurement
+            if (measurement is None or not self.tracker.visible
+                    or self.tracker.last_capture != frame.timestamp or measurement.timestamp != frame.timestamp):
+                raise ValueError('PPO 起始帧与当前检测未配对')
+            # 策略以单帧开始，静止定位批次只用于核验，不提供初始速度。
+            self.tracker.velocity.fill(0.)
+            return measurement
         if self.tracker.last_capture is not None and frame.timestamp <= self.tracker.last_capture:
             raise ValueError('RGB-D frame timestamps must increase')
         return self.tracker.update(frame)

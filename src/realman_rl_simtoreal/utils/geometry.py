@@ -45,6 +45,16 @@ def euler_matrix(rpy):
                      [-sp, cp*sr, cp*cr]])
 
 
+def euler_angles(rotation):
+    """返回与 euler_matrix 同约定的固定轴 XYZ 欧拉角。"""
+    cos_pitch = np.hypot(rotation[0, 0], rotation[1, 0])
+    pitch = np.arctan2(-rotation[2, 0], cos_pitch)
+    if cos_pitch < 1e-9:
+        return np.array([0., pitch, np.arctan2(-rotation[0, 1], rotation[1, 1])])
+    return np.array([np.arctan2(rotation[2, 1], rotation[2, 2]), pitch,
+                     np.arctan2(rotation[1, 0], rotation[0, 0])])
+
+
 def modified_dh_transform(a_m, d_m, alpha_rad, theta_rad):
     """改进 DH 单节从子坐标系到父坐标系的变换。长度为米，角度为弧度。"""
     ca, sa = np.cos(alpha_rad), np.sin(alpha_rad)

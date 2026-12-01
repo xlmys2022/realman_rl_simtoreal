@@ -92,12 +92,13 @@ class PPOPreflightTests(unittest.TestCase):
                                   self.gripper, self.camera, warm_up=Mock())
         self.arm.check_motion_ready.assert_not_called()
 
-    def test_execute_is_an_invalid_ppo_option(self):
+    def test_execute_requires_measured_gripper_calibration(self):
         main = run_path(str(PROJECT_ROOT / "scripts/demos/grasp_real_cube.py"))["main"]
-        with patch.dict(main.__globals__, {"RealManArm": Mock()}) as namespace, redirect_stderr(io.StringIO()):
+        with patch.dict(main.__globals__, {"RealManArm": Mock()}) as namespace, redirect_stderr(io.StringIO()) as stderr:
             with self.assertRaises(SystemExit) as result:
                 main(["ppo", "--site", "not-a-real-file", "--execute"])
             self.assertEqual(result.exception.code, 2)
+            self.assertIn("--gripper-calibration", stderr.getvalue())
             namespace["RealManArm"].assert_not_called()
 
 

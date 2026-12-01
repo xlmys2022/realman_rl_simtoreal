@@ -157,7 +157,7 @@ class OrangeCubeDetector:
 class UprightCubeDetector(OrangeCubeDetector):
     """由基座系顶面估计正立方块，支持桌面内旋转和斜视。"""
 
-    def detect(self, frame):
+    def detect(self, frame, *, top_z_bounds_m=None):
         import cv2
 
         component = self._component(frame)
@@ -172,13 +172,17 @@ class UprightCubeDetector(OrangeCubeDetector):
         median = np.median(depth[valid])
         valid &= abs(depth - median) < 2 * self.edge_m
         points = backproject(frame, np.c_[u[valid], v[valid]])
+        min_support = max(self.minimum_pixels, .17 * len(points))
+        if top_z_bounds_m is not None:
+            low, high = top_z_bounds_m
+            points = points[(points[:, 2] >= low) & (points[:, 2] <= high)]
         if len(points) < self.minimum_pixels:
             return None
         band = max(.0015, .08 * self.edge_m)
         heights = np.sort(points[:, 2])
         end = np.searchsorted(heights, heights + 2 * band, side='right')
         counts = end - np.arange(len(heights))
-        strong = np.flatnonzero(counts >= max(self.minimum_pixels, .75 * np.max(counts), .17 * len(points)))
+        strong = np.flatnonzero(counts >= max(min_support, .75 * np.max(counts)))
         if not len(strong):
             return None
         # 选高处有充分支持的薄层，减少把侧面下部误作水平顶面的情况。

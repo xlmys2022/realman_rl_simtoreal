@@ -1,6 +1,6 @@
 # RealMan 纯 PPO 视觉抓取迁移
 
-`realman_transfer` 是固定俯视的 MuJoCo 迁移场景，供训练、评估和离线回放显式选择。它使用实机位姿、D435 安装和夹爪方向。`legacy`、`realman_nominal` 和 `realman_hand_eye` 可继续用于原实验。真机侧提供影子观测与米制动作解码，执行仍由现有现场流程逐段人工确认。
+`realman_transfer` 是固定俯视的 MuJoCo 迁移场景，供训练、评估和离线回放显式选择。它使用实机位姿、D435 安装和夹爪方向。`legacy`、`realman_nominal` 和 `realman_hand_eye` 可继续用于原实验。真机回合沿用同源观测与米制动作，现场终端一次确认后执行。[真机交接与实测要求](realman_ppo_deployment.md)
 
 ## 开局定位、随后由 PPO 抓取
 
@@ -73,7 +73,7 @@ tensorboard --logdir "$CONTACT/sb3"
 
 选用夹持微调的 `step_00008192`。本轮完成 8,192 步、320 次 Adam 更新，臂和夹爪分支均有参数更新。使用从未用于调参的种子 707600–707615，半径 20 mm 随机目标，逐回合完整物理复位。15/16 通过接近，14/16 完成夹取、抬升和稳定保持。成功回合结束时，方块最低点净空为 30.33–30.67 mm，连续保持 2.991–2.992 秒。16 回合策略启动后共采集 0 帧 RGB-D。未观察到实际异常碰撞、IK 求解失败或关节限位触发，路径预检仍拒绝了部分请求。[受测模型](../outputs/grasp/ppo/tabletop_cartesian/realman_transfer/pure_transfer_seed19609_initial_rgbd_contact/checkpoints/step_00008192/model.zip) · [训练摘要](../outputs/grasp/ppo/tabletop_cartesian/realman_transfer/pure_transfer_seed19609_initial_rgbd_contact/summary.json) · [盲测逐回合结果](../outputs/validation/realman_pure_ppo/initial_contact_holdout_evaluation.json)
 
-种子 707608 在夹爪联动约束误差超过 0.001 rad 时触发停止。种子 707614 的 TCP 与夹爪估计给出完成，独立物理审计测到的净空仅 24.90 mm，因此记为失败。两例保留在汇总中。真机接口目前用于影子观测与请求解码，仍需提供同步的米制夹距和控制器参考。遮挡后的本体推算无法直接识别夹距几乎不变的方块滑移。
+种子 707608 在夹爪联动约束误差超过 0.001 rad 时触发停止。种子 707614 的 TCP 与夹爪估计给出完成，独立物理审计测到的净空仅 24.90 mm，因此记为失败。两例保留在汇总中。遮挡后的本体推算无法直接识别夹距几乎不变的方块滑移，真机抬升由现场操作员独立核对。
 
 对该检查点的 1,012 步成功回合，逐步重算四个 PPO 输出，裁剪前最大绝对误差为 `2.98e-7`，裁剪后的动作与执行记录完全一致。种子 707612 的方块起点距采样中心 19.0 mm，回放结束时通过了独立的物理验收。[动作复算记录](../outputs/validation/realman_pure_ppo/initial_contact_actor_audit.json) · [MuJoCo 回放](../outputs/validation/realman_pure_ppo/initial_contact_pick_707612.gif)
 

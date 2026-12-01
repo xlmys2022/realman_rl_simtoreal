@@ -1,5 +1,6 @@
 """复用 RGB-D 感知，以实测标定输出基座系方块中心。"""
 
+from collections import deque
 from dataclasses import dataclass
 from math import isfinite
 from time import monotonic
@@ -72,6 +73,7 @@ class StationaryCube:
     detections: int
     frames: int
     spread_m: float
+    last_observation: CubeObservation | None = None
 
 
 class RealCubeLocalizer:
@@ -154,28 +156,41 @@ class RealCubeLocalizer:
             self.tracker.reset()
             raise
 
-    def estimate_stationary(self, camera, arm, *, max_spread_m, frames=8, min_detections=5, require_yaw=True):
-        """重新采集静止腕部样本。可见性或一致性不足时不使用上一次跟踪值。"""
+    def estimate_stationary(self, camera, arm, *, max_spread_m, frames=8, min_detections=5, require_yaw=True,
+                            max_frames=None):
+        """在采集预算内等待通过检查的静止样本窗口。"""
+        max_frames = frames if max_frames is None else max_frames
         if (type(frames) is not int or type(min_detections) is not int or not 3 <= min_detections <= frames <= 100
+                or type(max_frames) is not int or not frames <= max_frames <= 100
                 or not isfinite(max_spread_m) or max_spread_m <= 0):
-            raise ValueError("静止定位需要至少三帧检测和有限正数的中心离散限值")
+            raise ValueError("静止定位需要有效的采集帧数、至少三帧检测和有限正数的中心离散限值")
         self.tracker.reset()
-        observations = [self.capture(camera, arm) for _ in range(frames)]
-        anchor = observations[0].T_base_tcp
-        if anchor is None or any(row.T_base_tcp is None
-                                 or np.linalg.norm(row.T_base_tcp[:3, 3] - anchor[:3, 3]) > 0.001
-                                 or not np.allclose(row.T_base_tcp[:3, :3], anchor[:3, :3], atol=0.003, rtol=0)
-                                 for row in observations):
-            raise HardwareError("批量定位期间 TCP 不静止")
-        accepted = [row for row in observations
-                    if row.tracking is not None and (row.yaw_rad is not None or not require_yaw)]
-        if len(accepted) < min_detections:
-            fields = "中心和边方向" if require_yaw else "中心"
-            raise HardwareError(f"静止批次仅有 {len(accepted)}/{frames} 帧提供{fields}")
-        positions = np.asarray([row.tracking["position_m"] for row in accepted])
-        center = np.median(positions, axis=0)
-        spread = float(np.max(np.linalg.norm(positions - center, axis=1)))
-        if not np.isfinite(spread) or spread > max_spread_m:
-            raise HardwareError(f"静止方块定位离散程度超限 · {spread * 1000:.2f} mm")
-        return StationaryCube(center, tuple(row.yaw_rad for row in accepted if row.yaw_rad is not None),
-                              observations[-1].T_base_tcp, len(accepted), frames, spread)
+        observations = deque(maxlen=frames)
+        failure = "未取得完整静止定位窗口"
+        for frame_index in range(max_frames):
+            latest = self.capture(camera, arm)
+            tcp = latest.T_base_tcp
+            if frame_index == 0:
+                anchor = tcp
+            if (tcp is None or np.linalg.norm(tcp[:3, 3] - anchor[:3, 3]) > 0.001
+                    or not np.allclose(tcp[:3, :3], anchor[:3, :3], atol=0.003, rtol=0)):
+                raise HardwareError("批量定位期间 TCP 不静止")
+            observations.append(latest)
+            if len(observations) < frames:
+                continue
+            accepted = [row for row in observations
+                        if row.tracking is not None and (row.yaw_rad is not None or not require_yaw)]
+            if len(accepted) < min_detections:
+                fields = "中心和边方向" if require_yaw else "中心"
+                failure = f"静止批次仅有 {len(accepted)}/{frames} 帧提供{fields}"
+                continue
+            positions = np.asarray([row.tracking["position_m"] for row in accepted])
+            center = np.median(positions, axis=0)
+            spread = float(np.max(np.linalg.norm(positions - center, axis=1)))
+            if not np.isfinite(spread) or spread > max_spread_m:
+                failure = f"静止方块定位离散程度超限 · {spread * 1000:.2f} mm（限值 {max_spread_m * 1000:g} mm）"
+                continue
+            return StationaryCube(center, tuple(row.yaw_rad for row in accepted if row.yaw_rad is not None),
+                                  tcp, len(accepted), frames, spread, latest)
+        detail = f" · {max_frames} 帧内无通过的连续 {frames} 帧窗口" if max_frames > frames else ""
+        raise HardwareError(failure + detail)

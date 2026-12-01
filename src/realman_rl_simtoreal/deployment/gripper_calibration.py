@@ -1,7 +1,7 @@
 """EG2-4C2 现场夹指内侧净距标定，仅做米制换算。
 
-开、闭两向分别由实测净距和 actpos 建立映射。指令量只有在实际发送该
-位置指令并测得净距时才写入样本。本模块不控制设备，也不外推。
+实测净距分别与 actpos 或实际发送的位置指令配对。张开可以显式复用闭合
+曲线。本模块不控制设备，也不外推。
 """
 
 from bisect import bisect_right
@@ -74,6 +74,7 @@ class GripperGapCalibration:
     record: str
     opening: _Direction
     closing: _Direction
+    opening_uses_closing: bool = False
 
     def _direction(self, direction):
         if direction == "opening":
@@ -138,19 +139,23 @@ def _load_direction(rows, name):
         raise CalibrationError(f"samples.{name} 至少需要两个现场实测样本")
     feedback, command = [], []
     for row in rows:
-        if (not isinstance(row, dict) or any(k not in row for k in ("gap_m", "feedback_raw"))
+        if (not isinstance(row, dict) or "gap_m" not in row
+                or not ({"feedback_raw", "command_raw"} & row.keys())
                 or set(row) - {"gap_m", "feedback_raw", "command_raw"}):
-            raise CalibrationError(f"samples.{name} 样本需要 gap_m、feedback_raw 和可选 command_raw")
+            raise CalibrationError(f"samples.{name} 样本需要 gap_m 和 feedback_raw 或 command_raw")
         gap = _physical_gap(row["gap_m"])
-        feedback.append((gap, _feedback_raw(row["feedback_raw"])))
+        if "feedback_raw" in row:
+            feedback.append((gap, _feedback_raw(row["feedback_raw"])))
         if "command_raw" in row:
             command.append((gap, _command_raw(row["command_raw"])))
+    if len(feedback) < 2:
+        raise CalibrationError(f"samples.{name} 至少需要两个实测 feedback_raw 样本")
     return _Direction(_axis(feedback, f"{name} feedback_raw"),
                       _axis(command, f"{name} command_raw") if len(command) >= 2 else None)
 
 
 def load_gripper_calibration(path) -> GripperGapCalibration:
-    """加载显式实测 JSON。两个方向各自提供 gap_m / feedback_raw，指令量可选。"""
+    """加载实测 JSON。开口字段可显式设为 reuse_closing。"""
     path = Path(path).expanduser().resolve()
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -166,13 +171,14 @@ def load_gripper_calibration(path) -> GripperGapCalibration:
         samples = data["samples"]
         if not isinstance(samples, dict) or set(samples) != {"opening", "closing"}:
             raise CalibrationError("samples 必须分别包含 opening 和 closing")
-        opening = _load_direction(samples["opening"], "opening")
         closing = _load_direction(samples["closing"], "closing")
+        opening_uses_closing = samples["opening"] == "reuse_closing"
+        opening = closing if opening_uses_closing else _load_direction(samples["opening"], "opening")
         if opening.feedback.increasing != closing.feedback.increasing:
             raise CalibrationError("开夹、闭夹回读轴方向不一致")
         if (opening.command is not None and closing.command is not None
                 and opening.command.increasing != closing.command.increasing):
             raise CalibrationError("开夹、闭夹指令轴方向不一致")
-        return GripperGapCalibration(path, source["record"], opening, closing)
+        return GripperGapCalibration(path, source["record"], opening, closing, opening_uses_closing)
     except (OSError, ValueError) as exc:
         raise CalibrationError(f"无法加载实测夹爪标定 {path} · {exc}") from exc
