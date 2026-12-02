@@ -7,16 +7,25 @@ from math import isfinite
 from pathlib import Path
 import sys
 
+import numpy as np
+
 from realman_rl_simtoreal.apps.cli.real_hardware import add_arm_arguments, print_json
 from realman_rl_simtoreal.deployment.calibration import DEFAULT_CALIBRATION, load_calibration
 from realman_rl_simtoreal.deployment.grasp_config import grasp_site, gripper_opening_limits, motion_limits, read_site
 from realman_rl_simtoreal.deployment.gripper_calibration import load_gripper_calibration
 from realman_rl_simtoreal.deployment.ppo_grasp import (
-    LIVE_CYCLE_TOLERANCE_S, LIVE_MAX_SKIPPED_CYCLES, RealManPPOTransport, combined_ppo_site, execute_ppo_grasp,
-    ppo_zero_approach, prepare_ppo_start,
+    LIVE_CONTROL_PERIOD_MS, LIVE_CYCLE_TOLERANCE_S, PPOPlanarWorkspace, RealManPPOTransport,
+    combined_ppo_site, execute_ppo_grasp,
 )
-from realman_rl_simtoreal.deployment.ppo_preflight import collect_ppo_preflight, validate_ppo_site
+from realman_rl_simtoreal.deployment.ppo_preflight import (
+    assess_policy_waypoints, collect_ppo_preflight, measure_stopped_lift, validate_ppo_site,
+)
+from realman_rl_simtoreal.deployment.ppo_reach import DEFAULT_REACH_CHECKPOINT, RealPPOReach
+from realman_rl_simtoreal.deployment.ppo_run_log import DEFAULT_PPO_RUN_DIR, PPORunLog
 from realman_rl_simtoreal.deployment.ppo_shadow import DEFAULT_PPO_CHECKPOINT, RealPPOShadow
+from realman_rl_simtoreal.deployment.ppo_startup import (
+    plan_ppo_start, prepare_ppo_start, release_ppo_jaw_at_table, validate_observation_setup,
+)
 from realman_rl_simtoreal.deployment.real_grasp import (
     GRASP_STAGES, check_tcp_path, execute_grasp, inspect_grasp_observation, plan_grasp, requested_grasp_stages,
 )
@@ -25,6 +34,12 @@ from realman_rl_simtoreal.hardware.realman import RealManArm, RealManGripper
 from realman_rl_simtoreal.hardware.realman_config import REALMAN_TABLETOP
 from realman_rl_simtoreal.hardware.realsense import RealSenseCamera
 from realman_rl_simtoreal.tasks.grasp.tabletop_policy_io import JAW_WIDTH_SCALE_M
+
+
+_FIELD_PROFILES = DEFAULT_CALIBRATION.parent
+DEFAULT_PPO_SITE = _FIELD_PROFILES / "grasp_site.onsite_grasp_lift_20261127.json"
+DEFAULT_PPO_OBSERVATION_SITE = _FIELD_PROFILES / "grasp_site.onsite_pregrasp_20261127.json"
+DEFAULT_PPO_JAW = _FIELD_PROFILES / "gripper_gap.onsite_ppo.json"
 
 
 def confirm_motion(action, details):
@@ -64,17 +79,30 @@ def survey(args, calibration, data):
     return 0
 
 
-def run_ppo(args, calibration, data):
-    policy = RealPPOShadow(args.model, cycle_tolerance_s=LIVE_CYCLE_TOLERANCE_S if args.execute else 0.,
-                           max_skipped_cycles=LIVE_MAX_SKIPPED_CYCLES if args.execute else 0)
+def run_ppo(args, calibration, data, log):
+    def confirm(action, details):
+        log.record('confirmation_requested', action=action, details=details)
+        accepted = confirm_motion(action, details)
+        log.record('confirmation_answered', action=action, accepted=accepted)
+        return accepted
+
+    policy = RealPPOShadow(args.model, cycle_tolerance_s=LIVE_CYCLE_TOLERANCE_S,
+                           max_skipped_cycles=None, control_period_s=args.control_period_ms / 1000)
+    reach = RealPPOReach(args.reach_model, policy.start_tcp_base_m, policy.config)
     live_config = args.gripper_calibration is not None
     site = grasp_site(data, calibration, until="lift" if live_config else "open")
     regions = (site.motion,)
+    planar_workspace = None
     if args.observation_site is not None:
         observation_site = grasp_site(read_site(args.observation_site), calibration, until="pregrasp")
         validate_ppo_site(policy, observation_site, calibration)
         regions = (observation_site.motion, site.motion)
         site = combined_ppo_site(site, observation_site)
+        if (args.site.resolve() == DEFAULT_PPO_SITE.resolve()
+                and args.observation_site.resolve() == DEFAULT_PPO_OBSERVATION_SITE.resolve()):
+            planar_workspace = PPOPlanarWorkspace(tuple(policy.config.object_xy))
+            site = planar_workspace.apply(site)
+            regions = (site.motion,)
     validate_ppo_site(policy, site, calibration)
     if live_config:
         if site.geometry.grasp_tcp_z_base_m + policy.config.lift_height > site.motion.workspace_max_m[2]:
@@ -82,63 +110,116 @@ def run_ppo(args, calibration, data):
         gaps = load_gripper_calibration(args.gripper_calibration)
         margin = policy.config.jaw_margin
         gaps.require_coverage(margin, JAW_WIDTH_SCALE_M - margin, require_commands=True)
-    zero_approach = ppo_zero_approach(policy, site) if args.from_zero or args.resume_zero else None
-    prepare_motion = zero_approach[0] if zero_approach is not None else None
+    plan_startup = args.execute or args.plan_observation or args.prepare_site is not None
+    workcell = None
+    if plan_startup or args.validate_site:
+        workcell = validate_observation_setup(
+            policy, site, require_zero_path=args.validate_site and (args.from_zero or args.resume_zero))
+    prepare_motion = None
     if args.prepare_site is not None:
         prepare_motion = motion_limits(read_site(args.prepare_site), calibration)
         prepare_motion.require_in_workspace(policy.start_tcp_base_m, "准备阶段的目标观察位")
-    print_json({"command": "ppo", "site": str(args.site),
-                "observation_site": str(args.observation_site) if args.observation_site else None,
-                "prepare_site": str(args.prepare_site) if args.prepare_site else None,
-                "prepare_from_zero": args.from_zero,
-                "resume_from_zero_path": args.resume_zero,
-                "calibration": str(calibration.path),
-                "calibration_sha256": calibration.checksum(), "checkpoint_sha256": policy.checkpoint_sha256,
-                "approved_site_stage": data.get("max_grasp_stage", "lift"),
-                "scope": "ppo_execution_requested" if args.execute else
-                         "prepare_requested" if prepare_motion is not None and not args.validate_site else "read_only",
-                "motion_enabled": (args.execute or prepare_motion is not None) and not args.validate_site,
-                "ready_for_live_motion": False})
+    summary = dict(command="ppo", site=str(args.site),
+                   observation_site=str(args.observation_site) if args.observation_site else None,
+                   prepare_site=str(args.prepare_site) if args.prepare_site else None,
+                   auto_prepare_observation=plan_startup,
+                   release_at_table=args.release_at_table,
+                   prepare_from_zero=args.from_zero, resume_from_zero_path=args.resume_zero,
+                   calibration=str(calibration.path), calibration_sha256=calibration.checksum(),
+                   checkpoint_sha256=policy.checkpoint_sha256, reach_checkpoint_sha256=reach.checkpoint_sha256,
+                   observation_tcp_base_m=policy.start_tcp_base_m.tolist(),
+                   pregrasp_tcp_z_base_m=site.geometry.grasp_tcp_z_base_m + site.geometry.pregrasp_clearance_m,
+                   planar_workspace_base_m=asdict(planar_workspace) if planar_workspace else None,
+                   control_period_s=policy.control_period_s, max_skipped_cycles=policy.max_skipped_cycles,
+                   approved_site_stage=data.get("max_grasp_stage", "lift"),
+                   scope="ppo_execution_requested" if args.execute else
+                         "prepare_requested" if args.prepare_site is not None and not args.plan_observation
+                         and not args.validate_site else "read_only",
+                   motion_enabled=(args.execute or args.prepare_site is not None)
+                                  and not (args.validate_site or args.plan_observation))
+    log.stage('site_validated', **summary)
+    print_json(summary)
     if args.validate_site:
+        log.finish('site_validated')
         return 0
-    if prepare_motion is not None:
-        with RealManArm(args.ip, port=args.port, timeout_ms=args.arm_timeout_ms, limits=prepare_motion,
-                        enable_motion=True, confirm=confirm_motion) as arm:
-            print_json(prepare_ppo_start(policy, site, prepare_motion, arm, gaps, zero_approach=zero_approach,
-                                         resume_zero=args.resume_zero))
-        if not args.execute:
-            return 0
     config = policy.config
+    log.stage('connect_controller', controller_ip=args.ip, motion_enabled=summary["motion_enabled"])
     with RealManArm(args.ip, port=args.port, timeout_ms=args.arm_timeout_ms, limits=site.motion,
-                    enable_motion=args.execute) as arm:
+                    enable_motion=summary["motion_enabled"], confirm=confirm) as arm:
+        if args.release_at_table:
+            log.stage('release_at_table')
+            released = release_ppo_jaw_at_table(policy, site, arm, gaps, workcell=workcell)
+            log.record('jaw_released_at_table', gripper=asdict(released))
+            print_json(dict(status='jaw_released_at_table', gripper=asdict(released)))
+        if plan_startup:
+            log.stage('traditional_route_preflight')
+            route = plan_ppo_start(policy, site, arm, gaps, workcell=workcell, motion=prepare_motion,
+                                   from_zero=args.from_zero, resume_zero=args.resume_zero)
+            log.stage('observation_route_planned', **route.report())
+            print_json(dict(status='observation_route_planned', **route.report()))
+            if args.plan_observation:
+                log.finish('observation_route_planned', motion_sent=False)
+                return 0
+            action = 'prepare_zero' if args.from_zero else 'resume_zero' if args.resume_zero else 'prepare_observation'
+            log.stage('traditional_to_observation')
+            prepared = prepare_ppo_start(policy, site, arm, gaps, route, action=action, record=log.record)
+            log.stage('observation_pose', **prepared)
+            print_json(prepared)
+            if not args.execute:
+                log.finish('ppo_start_prepared')
+                return 0
+        log.stage('observation_preflight')
         with RealSenseCamera(serial=calibration.camera_serial, width=config.vision_width,
                              height=config.vision_height, fps=REALMAN_TABLETOP.camera_fps,
                              timeout_ms=args.camera_timeout_ms) as camera:
             if args.execute:
                 transport = RealManPPOTransport(policy, site, arm, camera, gaps, warm_up=warm_up_vision,
-                                                workspace_regions=regions)
-                try:
-                    report = execute_ppo_grasp(policy, transport, site.motion, confirm_motion)
-                except (RuntimeError, OSError, ValueError):
-                    if transport.motion_sent:
-                        print_json({"status": "ppo_aborted_after_motion_request", "motion_sent": True,
-                                    "feedback_slots_skipped": transport.skipped_feedback_cycles})
-                    raise
+                                                workspace_regions=regions, planar_workspace=planar_workspace,
+                                                record=log.record)
+                report = execute_ppo_grasp(policy, transport, site.motion, confirm, reach=reach, log=log)
                 report["motion_sent"] = transport.motion_sent
-                report["ppo_reach_arrival"] = transport.reach_arrival
                 report["feedback_slots_skipped"] = transport.skipped_feedback_cycles
+                if report["status"] == "hold_estimated_requires_independent_confirmation":
+                    log.stage('stopped_lift_audit')
+                    try:
+                        report["lift_audit"] = measure_stopped_lift(policy, site, arm, transport.gripper, camera,
+                                                                   transport.lift_cube_center)
+                    except (RuntimeError, ValueError, OSError) as exc:
+                        report["lift_audit"] = dict(status='lift_measurement_unavailable', detail=str(exc))
             else:
                 gripper = RealManGripper(arm, limits=site.gripper)
                 report = collect_ppo_preflight(policy, site, calibration, arm, gripper, camera,
                                                warm_up=warm_up_vision)
+                if report["final_frame_accepted"]:
+                    targets, workspace_rejections = assess_policy_waypoints(
+                        site, regions, report["final_cube_center_base_m"],
+                        lift_height_m=config.lift_height if live_config else None)
+                    report["planned_targets"] = targets
+                    report["estimated_pregrasp_tcp_base_m"] = targets["pregrasp_tcp_base_m"]
+                    report["start_rejections"].extend(workspace_rejections)
+                    if not report["start_rejections"]:
+                        try:
+                            reach.check_target(np.asarray(targets["pregrasp_tcp_base_m"]))
+                        except ValueError as exc:
+                            report["start_rejections"].append(str(exc))
+                if live_config:
+                    report["measured_gripper_gap_command_mapping"] = True
     print_json(report)
     if args.execute:
         if report["status"] == "hold_estimated_requires_independent_confirmation" and report["motion_sent"]:
-            if input("独立确认方块底面离台至少 28 mm 并稳定保持 2 秒后输入 LIFT_CONFIRMED，回车结束 > ").strip() == "LIFT_CONFIRMED":
+            log.stage('physical_confirmation', result=report)
+            lift_height = config.lift_height if config.success_height is None else config.success_height
+            minimum_mm = (lift_height - config.height_tolerance) * 1000
+            prompt = (f"独立确认方块底面离台至少 {minimum_mm:g} mm 并稳定保持 {config.hold_seconds:g} 秒后"
+                      "输入 LIFT_CONFIRMED，回车结束 > ")
+            if input(prompt).strip() == "LIFT_CONFIRMED":
+                log.finish('physical_grasp_confirmed_by_operator', result=report, physical_success=True)
                 print_json({"status": "physical_grasp_confirmed_by_operator", "physical_success": True})
                 return 0
+        log.finish(report["status"], result=report)
         return 2
-    return 0 if report["observation_pose_accepted"] and report["final_frame_accepted"] else 2
+    log.finish(report["status"], result=report)
+    return 0 if not report["start_rejections"] else 2
 
 
 def main(argv=None):
@@ -160,21 +241,28 @@ def main(argv=None):
     survey_pose = commands.add_parser("survey", help="只读采集固定俯视观察位的可见性和偏差")
     survey_pose.set_defaults(execute=False, validate_site=False)
     survey_pose.add_argument("--max-spread-mm", type=float, default=3., help="只读采样的中心离散限值（mm）")
-    ppo = commands.add_parser("ppo", help="预检或经操作员确认执行一次纯 PPO 抓取")
-    ppo.add_argument("--model", type=Path, default=DEFAULT_PPO_CHECKPOINT)
+    ppo = commands.add_parser("ppo", help="预检或执行从默认观察位开始的 PPO Reach 与 PPO Lift")
+    ppo.add_argument("--lift-model", "--model", dest="model", type=Path, default=DEFAULT_PPO_CHECKPOINT)
+    ppo.add_argument("--reach-model", type=Path, default=DEFAULT_REACH_CHECKPOINT)
+    ppo.add_argument("--control-period-ms", type=int, default=LIVE_CONTROL_PERIOD_MS,
+                     help="真机 SDK 采样和下发周期，50–100 ms，默认 100 ms")
+    ppo.add_argument("--run-dir", type=Path, default=DEFAULT_PPO_RUN_DIR, help="每次运行的共享日志目录")
     ppo.add_argument("--observation-site", type=Path, help="可与低位抓取配置一同使用的已验收观察位工作空间")
     preparation = ppo.add_mutually_exclusive_group()
-    preparation.add_argument("--prepare-site", type=Path, help="由操作员确认的观察位准备范围，设置夹距并低速回观察位")
-    preparation.add_argument("--from-zero", action="store_true", help="传统关节规划从六轴零位到观察位后交给 PPO")
+    preparation.add_argument("--prepare-site", type=Path, help="可选的启动工作空间约束，单独使用时只到观察位")
+    preparation.add_argument("--from-zero", action="store_true", help="显式核对当前为六轴零位")
     preparation.add_argument("--resume-zero", action="store_true", help="从已预检的零位关节路径停点继续到观察位")
     ppo.add_argument("--gripper-calibration", type=Path, help="现场实测的夹爪回读和位置指令标定 JSON")
     ppo.add_argument("--validate-site", action="store_true", help="仅校验文件，离线退出")
+    ppo.add_argument("--plan-observation", action="store_true", help="读取当前真机位姿并生成到观察位的关节路径")
+    ppo.add_argument("--release-at-table", action="store_true", help="确认后先在台面夹持高度原位张开，再回观察位")
     ppo.add_argument("--execute", action="store_true", help="由现场操作员在终端确认后执行一个回合")
     for vision_command in (grasp, survey_pose, ppo):
         vision_command.add_argument("--camera-timeout-ms", type=int, default=2000)
     for command in (move, open_jaw, grasp, survey_pose, ppo):
         add_arm_arguments(command, required=command is survey_pose)
-        command.add_argument("--site", type=Path, required=True, help="经现场验收的抓取 JSON")
+        command.add_argument("--site", type=Path, required=command is not ppo,
+                             help="经现场验收的抓取 JSON，PPO 默认使用当前工位配置")
         command.add_argument("--calibration", type=Path, default=DEFAULT_CALIBRATION)
     for command in (move, open_jaw, grasp):
         command.add_argument("--validate-site", action="store_true", help="仅校验文件，离线退出")
@@ -182,16 +270,24 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     if args.command == "ppo":
+        if args.site is None:
+            args.site = DEFAULT_PPO_SITE
+            args.observation_site = args.observation_site or DEFAULT_PPO_OBSERVATION_SITE
+            args.gripper_calibration = args.gripper_calibration or DEFAULT_PPO_JAW
+        if not 50 <= args.control_period_ms <= 100:
+            parser.error("PPO --control-period-ms 必须在 50–100 内")
+        if args.release_at_table and (not args.execute or args.plan_observation or args.from_zero or args.resume_zero):
+            parser.error("--release-at-table 需要 --execute 从台面夹持停点启动")
         prepare = args.prepare_site is not None or args.from_zero or args.resume_zero
-        if (args.from_zero or args.resume_zero) and not (args.execute or args.validate_site):
-            parser.error("PPO 零位路径需要 --execute 或 --validate-site")
-        if (args.execute or prepare) and args.gripper_calibration is None:
-            parser.error("PPO 现场准备和 --execute 需要 --gripper-calibration")
-        if args.gripper_calibration is not None and not (args.execute or args.validate_site or prepare):
-            parser.error("PPO --gripper-calibration 需要 --execute、--prepare-site 或 --validate-site")
+        if args.plan_observation and (args.execute or args.validate_site):
+            parser.error("PPO --plan-observation 是独立的真机只读检查")
+        if (args.from_zero or args.resume_zero) and not (args.execute or args.validate_site or args.plan_observation):
+            parser.error("PPO 零位路径需要 --execute、--plan-observation 或 --validate-site")
+        if (args.execute or prepare or args.plan_observation) and args.gripper_calibration is None:
+            parser.error("PPO 现场准备和路径规划需要 --gripper-calibration")
         if args.observation_site is not None and args.gripper_calibration is None:
             parser.error("PPO --observation-site 需要 --gripper-calibration")
-        if prepare and not (args.validate_site or sys.stdin.isatty()):
+        if prepare and not (args.validate_site or args.plan_observation or sys.stdin.isatty()):
             parser.error("PPO 现场准备动作需要交互终端")
     if args.execute and (args.validate_site or not sys.stdin.isatty()):
         parser.error("--execute 需要现场交互终端，且不能与 --validate-site 同时使用")
@@ -200,7 +296,12 @@ def main(argv=None):
     if args.command == "move" and not 0 < args.position_tolerance_mm <= 1.:
         parser.error("--position-tolerance-mm 必须在 (0, 1] 内")
 
+    log = None
     try:
+        if args.command == "ppo":
+            log = PPORunLog(args.run_dir)
+            log.stage('configuration')
+            print_json({"ppo_run_summary": str(log.summary_path)})
         calibration = load_calibration(args.calibration)
         data = read_site(args.site)
         if args.command == "survey":
@@ -208,7 +309,7 @@ def main(argv=None):
                         "calibration_sha256": calibration.checksum(), "motion_enabled": False})
             return survey(args, calibration, data)
         if args.command == "ppo":
-            return run_ppo(args, calibration, data)
+            return run_ppo(args, calibration, data, log)
         if args.command == "grasp":
             requested_grasp_stages(args.until, args.checkpoint)
             site = grasp_site(data, calibration, until=args.until)
@@ -288,8 +389,12 @@ def main(argv=None):
                 print_json(result)
                 return 2 if result["status"] == "lift_needs_visual_confirmation" else 0
     except (KeyboardInterrupt, EOFError):
+        if log is not None:
+            log.finish('interrupted')
         return 130
     except (RuntimeError, OSError, ValueError) as exc:
+        if log is not None:
+            log.finish('failed', error=str(exc), error_type=type(exc).__name__)
         print(f"本次验收中止 · {exc}", file=sys.stderr)
         return 1
 

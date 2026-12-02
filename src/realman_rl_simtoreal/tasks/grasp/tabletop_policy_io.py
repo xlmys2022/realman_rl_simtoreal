@@ -104,18 +104,19 @@ def decode_cartesian_action(action, config, previous_jaw_reference_m):
 
 
 def visual_grip_and_hold(visual, offset, goal_error, *, width, jaw_reference, cube_size,
-                         timeout, previous_grip, previous_hold, dt):
+                         timeout, previous_grip, previous_hold, dt, grip_contact=None):
     """由视觉估计和本体量更新夹持置信度与保持时间（秒）。"""
     enclosure = np.exp(-(np.linalg.norm(offset[:2])/.006)**2-(max(0., abs(offset[2]+.003)-.012)/.01)**2)
     aperture = np.exp(-((width-cube_size)/.004)**2)
-    compression = np.clip((width-jaw_reference-.010)/.010, 0, 1)
+    compression = (np.clip((width-jaw_reference-.010)/.010, 0, 1)
+                   if grip_contact is None else float(grip_contact))
     measured_grip = float(enclosure*aperture*compression*visual['confidence'])
     alpha = 1-np.exp(-dt/.08) if dt else 1.
     grip = previous_grip
     grip += alpha*(measured_grip-grip)
     stable = (visual['visible'] and visual['age'] <= timeout
               and np.linalg.norm(goal_error[:2]) < .003 and abs(goal_error[2]) < .001
-              and np.linalg.norm(visual['velocity_m_s']) < .0015 and grip > .5)
+              and np.linalg.norm(visual['velocity_m_s']) < .0015 and grip > .5 and grip_contact is not False)
     hold = previous_hold+dt if stable else 0.
     return grip, hold
 
@@ -132,7 +133,7 @@ def encode_visual_observation(tcp, tcp_velocity, offset, goal_error, visual, *, 
 
 @dataclass(frozen=True)
 class VisualPolicyProprioception:
-    """同一控制时刻的实测 TCP、开口和控制器参考。相机与本体时间戳须同域。"""
+    """同一控制时刻的实测 TCP、开口、控制器参考与可选的夹持确认。"""
 
     timestamp_s: float
     tcp_base_m: np.ndarray
@@ -142,6 +143,7 @@ class VisualPolicyProprioception:
     jaw_reference_m: float
     tcp_reference_base_m: np.ndarray
     ik_fraction: float
+    grip_contact: bool | None = None
 
     def __post_init__(self):
         for name in ('tcp_base_m', 'tcp_velocity_base_m_s', 'tcp_reference_base_m'):
@@ -157,6 +159,8 @@ class VisualPolicyProprioception:
         # 物理仿真可能读到受压的微小有符号间距，参考值仍必须是非负米值。
         if self.jaw_reference_m < 0 or not 0 <= self.ik_fraction <= 1:
             raise ValueError('Jaw reference must be non-negative and the IK fraction must be in [0, 1]')
+        if self.grip_contact is not None and type(self.grip_contact) is not bool:
+            raise ValueError('Gripper contact feedback must be boolean or unavailable')
 
 
 class VisualPolicyObserver:
@@ -189,7 +193,7 @@ class VisualPolicyObserver:
                 if (self.visual_state['expired'] or
                         sample.timestamp_s-self.last_timestamp_s > self.config.vision_timeout):
                     raise ValueError('Initial-only estimate interrupted; reset and detect the cube again')
-                # 接触前使用起始测量。夹距与参考量支持夹持后，只根据实测 TCP 位移
+                # 接触前使用起始测量。确认夹持后，只根据实测 TCP 位移
                 # 推算方块中心，保持原始相对偏移。该假设无法检测夹指中的隐蔽滑移。
                 position = self.initial_detection['position_m']
                 velocity = np.zeros(3)
@@ -204,8 +208,8 @@ class VisualPolicyObserver:
         if self.config.vision_initial_only:
             if self.grasp_tcp_m is None and self.grip > .5:
                 self.grasp_tcp_m = sample.tcp_base_m.copy()
-            elif self.grasp_tcp_m is not None and self.grip < .3:
-                # 夹距不再支持原夹持估计时，撤销有效性并等待下一次回合重置。
+            elif self.grasp_tcp_m is not None and self.grip < .3 and sample.grip_contact is None:
+                # 真机传输层处理暂时的持力下降，代理估计则在丢失夹持后结束。
                 visual = dict(visual, expired=True, visible=False)
         self.visual_state = visual
         self.last_timestamp_s = sample.timestamp_s
@@ -226,7 +230,7 @@ def advance_visual_observation(config, sample, visual, *, goal_base_m, previous_
     grip, hold_s = visual_grip_and_hold(visual, offset, goal_error,
         width=sample.gripper_width_m, jaw_reference=sample.jaw_reference_m,
         cube_size=config.vision_cube_size, timeout=config.vision_timeout,
-        previous_grip=grip, previous_hold=hold_s, dt=dt)
+        previous_grip=grip, previous_hold=hold_s, dt=dt, grip_contact=sample.grip_contact)
     value = encode_visual_observation(sample.tcp_base_m, sample.tcp_velocity_base_m_s, offset, goal_error, visual,
         width=sample.gripper_width_m, width_speed=sample.gripper_width_velocity_m_s,
         jaw_reference=sample.jaw_reference_m, grip=grip, hold=hold_s, timeout=config.vision_timeout,

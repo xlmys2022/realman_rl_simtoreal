@@ -1,6 +1,6 @@
 """RML63II-6FB 和控制器内置 EG2-4C2 接口，连接和查询均为只读。"""
 
-from collections import deque
+from contextlib import contextmanager
 from ctypes import byref
 from dataclasses import dataclass
 from functools import lru_cache
@@ -15,7 +15,7 @@ from ..paths import ROBOT_MODEL
 from ..utils.geometry import euler_matrix, modified_dh_transform, transform
 from . import HardwareError, HardwareTimeout
 from .realman_config import REALMAN_HARDWARE, REALMAN_TABLETOP
-from .safety import GripperLimits, GripperOpeningLimits, MotionLimits, MotionSafetyError
+from .safety import GripperLimits, GripperOpeningLimits, MotionLimits, MotionSafetyError, MotionSpeedMonitor
 
 
 @dataclass(frozen=True)
@@ -200,6 +200,18 @@ class RealManArm:
                 raise HardwareError("RealMan 未连接")
             self._client.rm_set_timeout(timeout_ms)
 
+    @contextmanager
+    def motion_limits(self, limits):
+        """在同一连接上切换当前执行阶段的工作空间和速度约束。"""
+        if not isinstance(limits, MotionLimits):
+            raise ValueError("运动阶段需要 MotionLimits")
+        with self._lock:
+            previous, self._limits = self._limits, limits
+            try:
+                yield
+            finally:
+                self._limits = previous
+
     def read_frames(self):
         """读取控制器当前工作系和工具系配置，保留 SDK 的 m/rad 表示。"""
         with self._lock:
@@ -304,7 +316,7 @@ class RealManArm:
             raise MotionSafetyError("控制器的动力学碰撞防护关闭")
         return stage
 
-    def _check_motion_state(self, state, joint_low, joint_high, controller_tool):
+    def _check_motion_state(self, state, joint_low, joint_high, controller_tool, *, check_workspace=True):
         if any(state.error_codes):
             raise MotionSafetyError(f"机械臂报错 · {state.error_codes}")
         if np.any(state.joint_deg < joint_low) or np.any(state.joint_deg > joint_high):
@@ -317,10 +329,11 @@ class RealManArm:
                 or not np.allclose(rotation, expected[:3, :3], atol=0.005, rtol=0)):
             raise MotionSafetyError("控制器活动工具位姿与实时基座系 FK 不一致，请检查坐标系")
         tcp = state.T_base_flange @ self._limits.T_flange_tcp
-        self._limits.require_in_workspace(tcp[:3, 3], "实测 TCP")
+        if check_workspace:
+            self._limits.require_in_workspace(tcp[:3, 3], "实测 TCP")
         return tcp[:3, 3], tcp[:3, :3]
 
-    def _motion_snapshot(self):
+    def _motion_snapshot(self, *, check_workspace=True):
         if not isinstance(self._limits, MotionLimits):
             raise MotionSafetyError("检查运动条件需要现场 MotionLimits")
         self._require_real_mode()
@@ -330,7 +343,7 @@ class RealManArm:
         if self._trajectory() != 0:  # RM_NO_PLANNING_E
             raise MotionSafetyError("控制器已有活动轨迹")
         state = self.read_state()
-        tcp, rotation = self._check_motion_state(state, low, high, tool)
+        tcp, rotation = self._check_motion_state(state, low, high, tool, check_workspace=check_workspace)
         return _MotionSnapshot(state, tcp, rotation, tool, low, high, collision_stage)
 
     def check_motion_ready(self):
@@ -368,82 +381,109 @@ class RealManArm:
             ) from error
 
     def move_joints(self, target_deg, *, speed_pct, action, preflight, interlock):
-        """经现场确认后执行一段 SDK 关节运动，并监测实测关节轨迹。"""
+        """经确认执行一条经过预检的关节直线。"""
+        return self.move_joint_path([target_deg], speed_pct=speed_pct, action=action,
+                                    preflight=preflight, interlock=interlock)
+
+    def move_joint_path(self, waypoints_deg, *, speed_pct, action, preflight, interlock, record=None):
+        """一次确认分段路径，每段从实测停点重新核验，并等待到位。"""
         with self._lock:
             self._require_motion_enabled()
-            target = _six(target_deg, "关节运动目标")
+            targets = [_six(point, "关节运动目标") for point in waypoints_deg]
+            if not targets:
+                raise MotionSafetyError("关节路径至少需要一个目标")
             limits = self._limits
             if type(speed_pct) is not int or not 1 <= speed_pct <= limits.max_speed_pct:
                 raise MotionSafetyError("关节运动速度百分比超出现场限值")
             preview = self._motion_snapshot()
-            preflight(preview, target)
+            if any(np.any((target < preview.joint_low) | (target > preview.joint_high)) for target in targets):
+                raise MotionSafetyError("关节运动目标超出控制器关节限位")
+            preflight(preview, targets[0])
             self._confirm_motion(action, dict(start_joint_deg=preview.state.joint_deg.tolist(),
-                                              target_joint_deg=target.tolist(), speed_pct=speed_pct,
-                                              tcp_workspace_min_m=limits.workspace_min_m,
+                                              target_joint_deg=targets[-1].tolist(),
+                                              waypoints_joint_deg=[target.tolist() for target in targets],
+                                              sdk_commands=[{'name': 'rm_movej', 'args': [point.tolist(), speed_pct, 0, 0, 0]}
+                                                            for point in targets],
+                                              speed_pct=speed_pct, tcp_workspace_min_m=limits.workspace_min_m,
                                               tcp_workspace_max_m=limits.workspace_max_m,
                                               max_tcp_speed_m_s=limits.max_linear_speed_m_s))
             start = self._motion_snapshot()
             self._require_same_start(preview, start)
-            if np.any((target < start.joint_low) | (target > start.joint_high)):
-                raise MotionSafetyError("关节运动目标超出控制器关节限位")
-            preflight(start, target)
-            interlock()
-            origin = start.state.joint_deg
-            delta = target - origin
-            if np.max(abs(delta)) <= .05:
-                return start.state
-            length_squared = float(delta @ delta)
-            joint_speed = _six(self._read("rm_get_joint_max_speed"), "控制器关节速度上限")
-            if np.any(joint_speed <= 0):
+            controller_speed = _six(self._read("rm_get_joint_max_speed"), "控制器关节速度上限")
+            if np.any(controller_speed <= 0):
                 raise MotionSafetyError("控制器关节速度上限无效")
-            joint_speed = joint_speed * (speed_pct / 100)
-            deadline = monotonic() + limits.completion_timeout_s
-            speed_window_s = .12
-            samples = deque([(start.state, start.tcp)])
-            try:
-                _check_status("rm_movej", self._client.rm_movej(target.tolist(), speed_pct, 0, 0, 0))
-                while monotonic() < deadline:
-                    state = self.read_state()
-                    tcp, _ = self._check_motion_state(state, start.joint_low, start.joint_high,
-                                                      start.controller_tool)
-                    if state.request_start_s < samples[-1][0].request_end_s:
-                        raise HardwareTimeout("关节运动的回读时间倒序")
-                    # SDK 回包没有控制器采样时间，用短窗和主机收发边界估计速度，降低单次回包抖动影响。
-                    while len(samples) > 1 and state.request_end_s - samples[1][0].request_start_s >= speed_window_s:
-                        samples.popleft()
-                    anchor, anchor_tcp = samples[0]
-                    span = max(speed_window_s, state.request_end_s - anchor.request_start_s)
-                    joint_travel_deg = abs(state.joint_deg - anchor.joint_deg)
-                    tcp_travel_m = float(np.linalg.norm(tcp - anchor_tcp))
-                    over = np.flatnonzero(joint_travel_deg > joint_speed * span + .03)
-                    if over.size:
-                        axis = over[0]
-                        raise MotionSafetyError(f"关节 J{axis + 1} 实测速度超限 · "
-                                                f"{joint_travel_deg[axis] / span:.2f}°/s（限值 {joint_speed[axis]:.2f}°/s）")
-                    if tcp_travel_m > limits.max_linear_speed_m_s * span + .0001:
-                        raise MotionSafetyError(f"关节启动中 TCP 实测速度超限 · "
-                                                f"{1000 * tcp_travel_m / span:.1f} mm/s"
-                                                f"（限值 {1000 * limits.max_linear_speed_m_s:g} mm/s）")
-                    samples.append((state, tcp))
-                    travelled = state.joint_deg - origin
-                    progress = np.clip((travelled @ delta) / length_squared, 0., 1.)
-                    if np.max(abs(travelled - progress * delta)) > .35:
-                        raise MotionSafetyError("实测关节偏离已预检的插值路径超过 0.35°")
-                    trajectory = self._trajectory()
-                    if trajectory not in (0, 1):  # 无规划、关节空间规划
-                        raise MotionSafetyError("关节运动中检测到非预期轨迹")
-                    self._require_collision_protection()
-                    interlock()
-                    if trajectory == 0 and np.max(abs(state.joint_deg - target)) <= .05:
-                        self._require_real_mode()
-                        if not np.allclose(self._controller_tool(), start.controller_tool, atol=1e-6, rtol=0):
-                            raise MotionSafetyError("关节运动期间活动工具系变化")
-                        return state
-                    sleep(.02)
-                raise HardwareTimeout("关节运动超时")
-            except BaseException as exc:
-                self._stop_after_motion_error(exc)
-                raise
+            nominal_speed = controller_speed * (speed_pct / 100)
+            # 低速 MoveJ 的控制器插补和采样刷新可略超百分比换算值。
+            joint_speed = np.minimum(controller_speed, nominal_speed + np.minimum(.5, nominal_speed * .15))
+            for index, target in enumerate(targets):
+                if index:
+                    start = self._motion_snapshot()
+                    if np.max(abs(start.state.joint_deg - targets[index - 1])) > .05:
+                        raise MotionSafetyError("上一关节段停点发生变化")
+                if (preview.collision_stage != start.collision_stage
+                        or not np.array_equal(preview.controller_tool, start.controller_tool)):
+                    raise MotionSafetyError("关节路径运行期间碰撞等级或工具坐标系变化")
+                if np.any((target < start.joint_low) | (target > start.joint_high)):
+                    raise MotionSafetyError("关节运动目标超出控制器关节限位")
+                preflight(start, target)
+                interlock()
+                state = self._follow_joint_segment(start, target, speed_pct, joint_speed, interlock,
+                                                   record=record, index=index)
+            return state
+
+    def _follow_joint_segment(self, start, target, speed_pct, joint_speed, interlock, *, record, index):
+        limits = self._limits
+        origin = start.state.joint_deg
+        delta = target - origin
+        if np.max(abs(delta)) <= .05:
+            return start.state
+        length_squared = float(delta @ delta)
+        deadline = monotonic() + limits.completion_timeout_s
+        speed_monitor = MotionSpeedMonitor(limits.max_linear_speed_m_s, joint_speed)
+        speed_monitor.observe(start.state, start.tcp)
+        try:
+            sent_at = monotonic()
+            if record is not None:
+                record("traditional_arm_command", segment=index, target_joint_deg=target.tolist())
+            _check_status("rm_movej", self._client.rm_movej(target.tolist(), speed_pct, 0, 0, 0))
+            if record is not None:
+                record("arm_ack", segment=index, latency_s=monotonic() - sent_at)
+            while monotonic() < deadline:
+                state = self.read_state()
+                tcp, _ = self._check_motion_state(state, start.joint_low, start.joint_high,
+                                                  start.controller_tool)
+                try:
+                    speed_monitor.observe(state, tcp)
+                except MotionSafetyError:
+                    if record is not None:
+                        record("traditional_speed_limit_hit", segment=index, joint_deg=state.joint_deg.tolist(),
+                               tcp_base_m=tcp.tolist(), joint_limit_deg_s=joint_speed.tolist())
+                    raise
+                travelled = state.joint_deg - origin
+                progress = np.clip((travelled @ delta) / length_squared, 0., 1.)
+                if np.max(abs(travelled - progress * delta)) > .35:
+                    raise MotionSafetyError("实测关节偏离已预检的插值路径超过 0.35°")
+                trajectory = self._trajectory()
+                if trajectory not in (0, 1):  # 无规划、关节空间规划
+                    raise MotionSafetyError("关节运动中检测到非预期轨迹")
+                if self._require_collision_protection() != start.collision_stage:
+                    raise MotionSafetyError("关节运动期间控制器碰撞防护等级变化")
+                interlock()
+                if trajectory == 0 and np.max(abs(state.joint_deg - target)) <= .05:
+                    self._require_real_mode()
+                    if not np.allclose(self._controller_tool(), start.controller_tool, atol=1e-6, rtol=0):
+                        raise MotionSafetyError("关节运动期间活动工具系变化")
+                    if record is not None:
+                        record("traditional_segment_arrived", segment=index, tcp_base_m=tcp.tolist(),
+                               joint_deg=state.joint_deg.tolist())
+                    return state
+                sleep(.02)
+            raise HardwareTimeout("关节运动超时")
+        except BaseException as exc:
+            self._stop_after_motion_error(exc)
+            if record is not None:
+                record("traditional_stop_ack", segment=index)
+            raise
 
     def move_linear_tcp(self, target_xyz_m, *, speed_pct, action="move", preflight=None, interlock=None,
                         position_tolerance_m=0.001, report=None, target_rpy_rad=None):
@@ -638,6 +678,15 @@ class RealManGripper:
                 raise MotionSafetyError("夹爪位置指令必须为 1–1000 的实测位置量")
             _check_status("rm_set_gripper_position", self._arm._client.rm_set_gripper_position(position_raw, False, 1))
 
+    def _send_force_pick(self, *, continuous=False):
+        """按现场限制执行力控夹取，调用方负责运动确认和回读。"""
+        with self._arm._lock:
+            self._arm._require_motion_enabled()
+            limits = self._require_calibrated()
+            command = 'rm_set_gripper_pick_on' if continuous else 'rm_set_gripper_pick'
+            _check_status(command, getattr(self._arm._client, command)(
+                limits.close_speed_raw, limits.close_force_raw, False, 1))
+
     def prepare_position(self, position_raw, *, reached):
         """人工确认后，将停稳的空爪设到单个已标定的 SDK 位置。"""
         with self._arm._lock:
@@ -653,7 +702,8 @@ class RealManGripper:
             return jaw
         if jaw.mode in (4, 5) or (action == "close" and not self._at_open(jaw)):
             raise MotionSafetyError("夹爪必须静止，夹取前须确认已张满")
-        details = {"tcp_m": preview.tcp.tolist(), "opening_raw": jaw.opening_raw}
+        details = {"tcp_m": preview.tcp.tolist(), "opening_raw": jaw.opening_raw,
+                   "sdk_command": {"name": sdk_command, "args": [*command_args, False, 1]}}
         details["target_position_raw" if action == "prepare_jaw" else "speed_raw"] = command_args[0]
         if action == "close":
             details["force_command_raw"] = command_args[1]
@@ -670,6 +720,8 @@ class RealManGripper:
             # False/1 等待设置回执，不以该回执判定动作结束。1001 一类读回值从不作为参数发送。
             if action == "prepare_jaw":
                 self._send_position(command_args[0])
+            elif action == "close":
+                self._send_force_pick()
             else:
                 _check_status(sdk_command, getattr(arm._client, sdk_command)(*command_args, False, 1))
             good_reads = 0

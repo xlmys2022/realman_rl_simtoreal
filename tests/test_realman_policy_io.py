@@ -59,6 +59,28 @@ class TestPolicyAction(unittest.TestCase):
         self.assertTrue(observer.needs_camera)
         self.assertIsNone(observer.grasp_tcp_m)
 
+    def test_measured_grip_supports_lift_before_the_requested_gap_shrinks(self):
+        cfg = CartesianTabletopConfig(scene_profile='realman_transfer', vision_initial_only=True)
+        observer = VisualPolicyObserver(cfg)
+        center = np.array([.33, -.02, -.03])
+        tcp = center + [0., 0., .003]
+        sample = VisualPolicyProprioception(0., tcp, np.zeros(3), .0191, 0., .0201, tcp, 1., grip_contact=False)
+        visual = dict(position_m=center, velocity_m_s=np.zeros(3), normal=np.array([0., 0., 1.]),
+                      confidence=.95, visible=True, age=0., expired=False)
+        observer.observe(sample, visual)
+        self.assertIsNone(observer.grasp_tcp_m)
+        confirmed = replace(sample, timestamp_s=.1, grip_contact=True)
+        result = observer.observe(confirmed, None)
+        self.assertGreater(result[21], .5)
+        lift = np.array([0., 0., cfg.lift_height + cfg.vision_lift_margin_m])
+        raised = replace(confirmed, timestamp_s=.2, tcp_base_m=tcp + lift, tcp_reference_base_m=tcp + lift)
+        observer.observe(raised, None)
+        np.testing.assert_allclose(observer.visual_state['position_m'], center + lift)
+        self.assertGreater(observer.hold_s, 0.)
+        observer.observe(replace(raised, timestamp_s=.3, grip_contact=False), None)
+        self.assertEqual(observer.hold_s, 0.)
+        self.assertFalse(observer.visual_state['expired'])
+
     def test_near_face_config_shares_perception_and_only_raises_the_visual_goal(self):
         config = CartesianTabletopConfig(scene_profile='realman_transfer',
                                          vision_estimator='near_faces', vision_lift_margin_m=.0015)

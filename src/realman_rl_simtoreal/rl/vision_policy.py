@@ -18,8 +18,7 @@ class VisualCartesianGoalFeatures(CartesianGoalFeatures):
         object_offset=torch.sinh(obs[...,6:9].clamp(-10,10))*.01
         goal_offset=torch.sinh(obs[...,9:12].clamp(-10,10))*.01
         tracking=obs[...,25:28]*.01
-        # This channel is explicitly visual enclosure + encoder compression,
-        # not a synthetic contact force and not simulator grasp state.
+        # The grasp confidence combines visual enclosure with measured gripper support.
         grip=torch.sigmoid(self.grip_gate(obs[...,21:22]))
         lateral=torch.linalg.vector_norm(object_offset[...,:2],dim=-1,keepdim=True)
         clearance=self.approach_clearance*(1-torch.exp(-(lateral/self.approach_xy_scale).square()))

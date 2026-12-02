@@ -1,15 +1,50 @@
 """低速直线调试所需的现场安全边界。"""
 
+from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
 
 from ..utils.geometry import validate_transform
-from . import HardwareError
+from . import HardwareError, HardwareTimeout
 
 
 class MotionSafetyError(HardwareError):
     """运动安全检查拦截或停止。"""
+
+
+class MotionSpeedMonitor:
+    """用控制器查询窗口估算真实位移率，降低回包抖动引起的尖峰。"""
+
+    window_s = .12
+
+    def __init__(self, linear_limit_m_s, joint_limit_deg_s):
+        self.linear_limit_m_s = linear_limit_m_s
+        self.joint_limit_deg_s = joint_limit_deg_s
+        self._samples = deque()
+
+    def observe(self, state, tcp):
+        if self._samples and (state.request_start_s < self._samples[-1][0].request_end_s
+                              or state.timestamp_s <= self._samples[-1][0].timestamp_s):
+            raise HardwareTimeout('机械臂回读时间倒序')
+        while (len(self._samples) > 1
+               and state.request_end_s - self._samples[1][0].request_start_s >= self.window_s):
+            self._samples.popleft()
+        if self._samples:
+            anchor, anchor_tcp = self._samples[0]
+            span = max(self.window_s, state.request_end_s - anchor.request_start_s)
+            tcp_travel = np.linalg.norm(tcp - anchor_tcp)
+            if tcp_travel > self.linear_limit_m_s * span + .0001:
+                rate = tcp_travel / span
+                raise MotionSafetyError(f'实测 TCP 线速度超出现场限值 · {rate * 1000:.2f}/'
+                                        f'{self.linear_limit_m_s * 1000:g} mm/s')
+            travel = abs(state.joint_deg - anchor.joint_deg)
+            axes = np.flatnonzero(travel > self.joint_limit_deg_s * span + .03)
+            if axes.size:
+                axis = axes[0]
+                limit = np.broadcast_to(self.joint_limit_deg_s, travel.shape)[axis]
+                raise MotionSafetyError(f'实测关节 J{axis + 1} 速度超限 · {travel[axis] / span:.2f}/{limit:g}°/s')
+        self._samples.append((state, tcp))
 
 
 @dataclass(frozen=True)

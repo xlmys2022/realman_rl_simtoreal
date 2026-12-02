@@ -86,14 +86,15 @@ def capture_policy_target(config, site, calibration, arm, camera, *, tracker=Non
     return estimate, tracker
 
 
-def assess_policy_target(policy, site, calibration, tcp, estimate, tracker):
+def assess_policy_target(policy, site, calibration, tcp, estimate, tracker, *, pregrasp_tcp_base_m=None):
     config, geometry = policy.config, site.geometry
     measured = inspect_grasp_observation(estimate, geometry.table_z_base_m, calibration.cube_edge_m)
     latest = tracker.state(monotonic())
     last_center = latest["position_m"]
     cube_xy_offset = float(np.linalg.norm(last_center[:2] - config.object_xy))
     cube_z_error = float(last_center[2] - (geometry.table_z_base_m + calibration.cube_edge_m / 2))
-    start_distance = float(np.linalg.norm(tcp[:3, 3] - policy.start_tcp_base_m))
+    expected_tcp = policy.start_tcp_base_m if pregrasp_tcp_base_m is None else pregrasp_tcp_base_m
+    start_distance = float(np.linalg.norm(tcp[:3, 3] - expected_tcp))
     start_rotation_error = float(np.max(abs(tcp[:3, :3] - policy.start_rotation_base)))
     fixed_pose = start_distance <= .001 and start_rotation_error <= .005
     pairing_distance = float(np.linalg.norm(tcp[:3, 3] - estimate.T_base_tcp[:3, 3]))
@@ -125,15 +126,49 @@ def assess_policy_target(policy, site, calibration, tcp, estimate, tracker):
         vision_rejections.append(f"夹紧轴与方块边夹角 {jaw_angle:.2f}°（限值 {geometry.max_jaw_yaw_error_deg:g}°）")
     start_rejections = vision_rejections.copy()
     if not fixed_pose:
-        start_rejections.append(f"TCP 离固定观察位 {start_distance * 1000:.2f} mm（限值 1 mm），"
+        expected_pose = "固定观察位" if pregrasp_tcp_base_m is None else "预夹取位"
+        start_rejections.append(f"TCP 离{expected_pose} {start_distance * 1000:.2f} mm（限值 1 mm），"
                                 f"旋转矩阵差 {start_rotation_error:.5f}（限值 0.005）")
-    return dict(measured_tcp_base_m=tcp[:3, 3].tolist(), training_tcp_base_m=policy.start_tcp_base_m.tolist(),
-                tcp_distance_from_training_observation_m=start_distance, observation_pose_accepted=bool(fixed_pose),
+    pose_report = (dict(training_tcp_base_m=expected_tcp.tolist(),
+                        tcp_distance_from_training_observation_m=start_distance, observation_pose_accepted=bool(fixed_pose))
+                   if pregrasp_tcp_base_m is None else
+                   dict(pregrasp_tcp_base_m=expected_tcp.tolist(), tcp_distance_from_pregrasp_m=start_distance,
+                        pregrasp_pose_accepted=bool(fixed_pose)))
+    return dict(measured_tcp_base_m=tcp[:3, 3].tolist(), **pose_report,
                 final_frame_accepted=not vision_rejections, final_frame_age_s=age, final_frame_fresh=bool(
                     latest["visible"] and not latest["expired"]),
                 tcp_still_paired=bool(still_paired), final_cube_center_base_m=last_center.tolist(),
                 final_cube_xy_from_sampling_center_m=cube_xy_offset, final_cube_z_error_m=cube_z_error,
                 stationary_batch=measured, start_rejections=start_rejections)
+
+
+def assess_policy_waypoints(site, regions, center, *, lift_height_m=None):
+    """从同一方块中心生成各段目标，并检查各目标高度的现场 XY 范围。"""
+    geometry = site.geometry
+    grasp_z = geometry.grasp_tcp_z_base_m
+    xyz = {
+        "pregrasp_tcp_base_m": [*center[:2], grasp_z + geometry.pregrasp_clearance_m],
+    }
+    names = ["预夹取位"]
+    if lift_height_m is not None:
+        xyz.update(grasp_tcp_base_m=[*center[:2], grasp_z], lift_tcp_base_m=[*center[:2], grasp_z + lift_height_m])
+        names.extend(("夹持位", "抬升位"))
+    rejections = []
+    for label, point in zip(names, xyz.values(), strict=True):
+        x, y, z = point
+        slices = [region for region in regions if region.workspace_min_m[2] <= z <= region.workspace_max_m[2]]
+        if any(region.workspace_min_m[0] <= x <= region.workspace_max_m[0]
+               and region.workspace_min_m[1] <= y <= region.workspace_max_m[1] for region in slices):
+            continue
+        target_mm = np.round(1000 * np.asarray(point), 2).tolist()
+        ranges = [
+            f'X [{region.workspace_min_m[0] * 1000:.2f}, {region.workspace_max_m[0] * 1000:.2f}]，'
+            f'Y [{region.workspace_min_m[1] * 1000:.2f}, {region.workspace_max_m[1] * 1000:.2f}]'
+            for region in slices
+        ]
+        detail = ('该高度允许 ' + ' 或 '.join(ranges) + ' mm') if ranges else '该高度超出现场工作空间'
+        rejections.append(f'{label} Base TCP {target_mm} mm 超出现场范围，{detail}')
+    return xyz, rejections
 
 
 def collect_ppo_preflight(policy, site, calibration, arm, gripper, camera, *, warm_up):
@@ -160,3 +195,45 @@ def collect_ppo_preflight(policy, site, calibration, arm, gripper, camera, *, wa
                 blockers=["synchronized_si_proprioception_and_execution_feedback",
                           "measured_gripper_gap_command_mapping",
                           "commissioned_motion_transport_and_fault_stop"])
+
+
+def measure_stopped_lift(policy, site, arm, gripper, camera, initial_center):
+    """以独立视觉读回记录停稳后的离台估计和连续观测时间。"""
+    config = policy.config
+    localizer = RealCubeLocalizer(policy.calibration, timeout_s=config.vision_timeout,
+                                 max_pose_window_s=config.vision_timeout)
+    localizer.tracker = make_visual_tracker(config)
+    localizer.detector = localizer.tracker.detector
+    lift_height = config.lift_height if config.success_height is None else config.success_height
+    min_clearance = lift_height - config.height_tolerance
+    table_center = site.geometry.table_z_base_m + policy.calibration.cube_edge_m / 2
+    before = gripper.require_holding()
+    deadline = monotonic() + config.hold_seconds + 1.5
+    began = last = None
+    longest = 0.
+    clearances = []
+    while monotonic() < deadline:
+        observation = localizer.capture(camera, arm)
+        state = observation.tracking
+        if state is None or not state['visible'] or state['confidence'] < .85:
+            began = last = None
+            continue
+        center = state['position_m']
+        clearance = float(center[2] - table_center)
+        clearances.append(clearance)
+        offset = np.linalg.norm(center[:2] - initial_center[:2])
+        if clearance < min_clearance or offset > site.geometry.max_target_shift_m:
+            began = last = None
+            continue
+        stamp = observation.sample.timing.host_received_s
+        if last is None or stamp - last > config.vision_timeout:
+            began = stamp
+        last = stamp
+        longest = max(longest, stamp - began)
+        if longest >= config.hold_seconds:
+            break
+    after = gripper.require_holding()
+    return dict(status='stopped_lift_measured' if clearances else 'cube_not_visible',
+                clearance_estimate_m=float(np.median(clearances)) if clearances else None,
+                samples=len(clearances), longest_visible_hold_s=longest, clearance_target_m=min_clearance,
+                required_hold_s=config.hold_seconds, start_grip=asdict(before), end_grip=asdict(after))

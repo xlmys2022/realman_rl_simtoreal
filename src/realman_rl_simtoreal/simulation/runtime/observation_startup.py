@@ -9,8 +9,8 @@ def observation_orientation(kinematics, config):
     return np.array(observation_preset(config.observation_pose, config.scene_profile).tool_rotation)
 
 
-def observation_solution(runtime):
-    """读取预设角并转换为 rad，校验 FK、姿态和插值路径后返回关节目标与工具姿态。"""
+def observation_solution(runtime, *, require_zero_path=True):
+    """校验预设关节角对应的 FK 和腕姿，可同时核对仿真零位路径。"""
     profile=observation_preset(runtime.config.observation_pose, runtime.config.scene_profile)
     q=np.deg2rad(profile.joints_deg)
     rotation=np.array(profile.tool_rotation)
@@ -18,7 +18,8 @@ def observation_solution(runtime):
     require(np.linalg.norm(actual-profile.tcp_m)<1e-4,'Observation preset does not match robot geometry')
     require(np.linalg.norm(runtime.rotation_error(rotation,actual_rotation))<1e-3,
             'Observation preset orientation does not match robot geometry')
-    require(runtime.path_is_safe(np.zeros(6),q),'Fixed observation path is obstructed; startup aborted')
+    if require_zero_path:
+        require(runtime.path_is_safe(np.zeros(6),q),'Fixed observation path is obstructed; startup aborted')
     return q,rotation
 
 

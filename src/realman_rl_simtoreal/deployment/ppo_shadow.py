@@ -24,7 +24,7 @@ DEFAULT_PPO_CHECKPOINT = (
 class RealPPOShadow:
     """用同源编解码跑一个回合。参考和 IK 反馈由调用端实际提供。"""
 
-    def __init__(self, checkpoint, *, cycle_tolerance_s, max_skipped_cycles=0):
+    def __init__(self, checkpoint, *, cycle_tolerance_s, max_skipped_cycles=0, control_period_s=None):
         from ..rl.ppo_cartesian import hashes, load
         from ..rl.vision_policy import VisualReachGraspNetworks, VisualReachGraspPPOPolicy
 
@@ -42,14 +42,20 @@ class RealPPOShadow:
         if (state.get('completed_update') is not True or state.get('timesteps') != self.model.num_timesteps
                 or state.get('parameter_hashes') != hashes(self.model)):
             raise ValueError('检查点参数与训练状态记录不一致')
-        if not 0 <= cycle_tolerance_s < self.config.control_period / 2:
+        period = self.config.control_period if control_period_s is None else control_period_s
+        if not self.config.control_period <= period <= self.config.vision_timeout:
+            raise ValueError('真机控制周期须在训练周期与本体有效期之间')
+        if not 0 <= cycle_tolerance_s < period / 2:
             raise ValueError('采样抖动限值必须小于半个策略周期')
+        if max_skipped_cycles is None:
+            slots = int((self.config.vision_timeout - 2 * cycle_tolerance_s) / period)
+            max_skipped_cycles = min(2, max(0, slots - 1))
         if (type(max_skipped_cycles) is not int or max_skipped_cycles < 0
-                or (max_skipped_cycles and (max_skipped_cycles + 1) * self.config.control_period
-                    + 2 * cycle_tolerance_s > self.config.vision_timeout)):
+                or (max_skipped_cycles + 1) * period + 2 * cycle_tolerance_s > self.config.vision_timeout):
             raise ValueError('允许跳过的反馈周期超出初始视觉估计的有效时间')
         self.checkpoint_sha256 = file_sha256(self.checkpoint)
         self.calibration = load_calibration(self.config.hand_eye_file or DEFAULT_CALIBRATION)
+        self.control_period_s = period
         self.cycle_tolerance_s = cycle_tolerance_s
         self.max_skipped_cycles = max_skipped_cycles
         from ..simulation.runtime.tabletop import TabletopRuntime
@@ -74,6 +80,7 @@ class RealPPOShadow:
         self._ended = False
         self._has_start_frame = False
         self._start_confirmed_by_sample = False
+        self._start_position = self.start_tcp_base_m
 
     def prepare_start_frame(self, frame, *, reuse_detection=False):
         """在取首条实时本体样本前锁存已配对的检测，避免占用第一个控制周期。"""
@@ -84,7 +91,7 @@ class RealPPOShadow:
             raise ValueError('首帧未检测到有效方块')
         self._has_start_frame = True
 
-    def start(self, frame, sample, *, tcp_rotation_base):
+    def start(self, frame, sample, *, tcp_rotation_base, pregrasp_tcp_base_m=None):
         """用一个已配对的静止帧开启回合，返回第一条请求。"""
         if self._epoch_s is not None or self._ended:
             raise ValueError('开始新回合前需重置影子运行')
@@ -97,6 +104,11 @@ class RealPPOShadow:
         if not self._has_start_frame:
             self._ended = True
             raise ValueError('第一步需要配对的 RGB-D 帧')
+        if pregrasp_tcp_base_m is not None:
+            pregrasp = np.asarray(pregrasp_tcp_base_m, dtype=float)
+            if pregrasp.shape != (3,) or not np.isfinite(pregrasp).all():
+                raise ValueError('抬升策略需要有效的预夹取 TCP')
+            self._start_position = pregrasp
         self._start_confirmed_by_sample = True
         return self.step(sample)
 
@@ -112,12 +124,13 @@ class RealPPOShadow:
             if self._epoch_s is None:
                 if not self._start_confirmed_by_sample:
                     raise ValueError('第一步需要配对的 RGB-D 与本体样本')
-                if np.linalg.norm(sample.tcp_base_m - self.start_tcp_base_m) > .001:
-                    raise ValueError('首条 TCP 与训练观察位相差超过 1 mm')
+                if np.linalg.norm(sample.tcp_base_m - self._start_position) > .001:
+                    pose = '训练观察位' if self._start_position is self.start_tcp_base_m else '预夹取交接位'
+                    raise ValueError(f'首条 TCP 与{pose}相差超过 1 mm')
                 if not np.isclose(sample.jaw_reference_m, self.config.initial_width, atol=1e-6, rtol=0):
                     raise ValueError('首条夹爪逻辑参考必须与检查点初始开口一致')
                 self._epoch_s = stamp
-            period = self.config.control_period
+            period = self.control_period_s
             cycle = round((stamp - self._epoch_s) / period)
             target_s = self._epoch_s + cycle * period
             elapsed = None if self._last_timestamp_s is None else stamp - self._last_timestamp_s
