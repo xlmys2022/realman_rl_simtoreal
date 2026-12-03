@@ -1,21 +1,18 @@
-"""笛卡尔 PPO 模型创建、checkpoint 契约和共享评估薄适配。"""
-import hashlib
+"""笛卡尔 PPO 模型创建、回调、权重与 checkpoint 契约。"""
 import json
 from pathlib import Path
 import numpy as np
-import torch
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
-from ..utils.artifacts import write_json as _write_json, append_json, file_hashes, archive_sources
-from .common.artifacts import optimizer_steps, optimizer_state_hash
+from ..utils.artifacts import write_json as _write_json, append_json, archive_sources
+from .common.artifacts import cartesian_model_hashes, cartesian_provenance, optimizer_steps
+from .common.inference import load_cpu_ppo
 from ..tasks.grasp.tabletop_cartesian import CartesianTabletopConfig as Config
-from ..evaluation import tabletop_cartesian as evaluation
 from ..paths import PROJECT_ROOT as ROOT, ROBOT_MODEL, TABLETOP_CARTESIAN_SCENE as DEFAULT_SCENE
-from ..envs.grasp.tabletop_cartesian_env import (ACTION_CONTRACT,OBSERVATION_FIELDS,
-                                         action_contract,observation_fields)
+from ..tasks.grasp.tabletop_policy_io import ACTION_CONTRACT, OBSERVATION_FIELDS, action_contract, observation_fields
 from ..tasks.grasp.tabletop_cartesian_reward import REWARD
-from ..simulation.runtime.observation_presets import startup_contract
-from ..simulation.physics.grasp_metrics import CONTACT_MEASUREMENT
+from ..robot.observation_poses import startup_contract
+from ..robot.gripper import CONTACT_MEASUREMENT
 from ..tasks.grasp.tabletop_policy_io import vision_contract
 from .cartesian_policy import CartesianPPOPolicy
 from .cartesian_reach_policy import CartesianGoalFeatures, ReachGraspPPOPolicy
@@ -26,25 +23,13 @@ def write_json(path,value):
     return _write_json(path,value,ensure_ascii=False,allow_nan=True)
 
 
-def hashes(model):
-    result={key:hashlib.sha256() for key in ('actor_mean','critic','all')}
-    for name,tensor in model.policy.state_dict().items():
-        blob=name.encode()+tensor.detach().cpu().contiguous().numpy().tobytes()
-        result['all'].update(blob)
-        if name.startswith(('mlp_extractor.policy_net.','action_net.')):result['actor_mean'].update(blob)
-        if name.startswith(('mlp_extractor.value_net.','value_net.')):result['critic'].update(blob)
-    return {k:v.hexdigest() for k,v in result.items()}
-
-
-def provenance():
-    files=list((ROOT/'src/realman_rl_simtoreal').rglob('*.py'))+[DEFAULT_SCENE]
-    return file_hashes(sorted(files),root=ROOT)
-
-
 def capture_sources(folder):
     """Archive this feature's sources and shared assets as training provenance."""
-    files={ROOT/name for name in provenance()}
+    files={ROOT/name for name in cartesian_provenance(ROOT, DEFAULT_SCENE)}
     files.update((ROOT/'assets').rglob('*'))
+    files.update((ROOT/'configs').rglob('*.json'))
+    files.update((ROOT/'experiments/realman/configs').glob('calibration.local.json'))
+    files.update((ROOT/'experiments/realman/configs').glob('cube_hsv.json'))
     files.update((ROOT/'scripts').rglob('*.py'))
     files.update(ROOT/name for name in ('pyproject.toml','requirements.txt','requirements-rl.txt','requirements-vision.txt'))
     archive_sources(Path(folder)/'source_snapshot.zip',sorted(files),root=ROOT)
@@ -75,7 +60,7 @@ def save(model,folder,config,complete=True):
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);model.save(folder/'model.zip')
     write_json(folder/'config.json',config)
     write_json(folder/'state.json',dict(timesteps=int(model.num_timesteps),optimizer_steps=optimizer_steps(model),
-        parameter_hashes=hashes(model),completed_update=bool(complete and model.num_timesteps>0)))
+        parameter_hashes=cartesian_model_hashes(model),completed_update=bool(complete and model.num_timesteps>0)))
 
 
 def load(path,*,allow_legacy_startup=False,allow_legacy_observation=False):
@@ -83,7 +68,7 @@ def load(path,*,allow_legacy_startup=False,allow_legacy_observation=False):
 
     核对启动姿态、动作和真值或视觉观测契约。显式的 legacy 参数仅用于原有权重迁移路径。
     """
-    path=Path(path);config=json.loads((path.parent/'config.json').read_text());torch.set_num_threads(1)
+    path=Path(path);config=json.loads((path.parent/'config.json').read_text())
     legacy=config.get('schema',1)<2 or 'startup_contract' not in config
     if legacy:
         if not allow_legacy_startup:
@@ -102,7 +87,7 @@ def load(path,*,allow_legacy_startup=False,allow_legacy_observation=False):
     if config.get('contact_measurement')!=CONTACT_MEASUREMENT and not allow_legacy_observation:
         raise ValueError('Checkpoint uses the old contact-force observation; use its archived source for historical evaluation '
                          'or --init-model to retrain with inward grip forces')
-    model=PPO.load(path,device='cpu')
+    model=load_cpu_ppo(path)
     vision=not legacy and cfg.observation_source=='rgbd_hsv'
     if vision!=isinstance(model.policy,VisualReachGraspPPOPolicy):
         raise ValueError('Checkpoint policy and camera observation contract do not match; retrain an explicit transfer')
@@ -113,25 +98,6 @@ def load(path,*,allow_legacy_startup=False,allow_legacy_observation=False):
     if (model.observation_space.shape!=(sum(n for _,n in expected_fields),)
             or model.action_space.shape!=(expected_action['shape'],)):raise ValueError('Invalid policy dimensions')
     return model,config
-
-
-def deterministic_action(model,observation):
-    """直接读取现有动作分布的确定性输出，交给评估器执行原 Box 裁剪。"""
-    tensor,_=model.policy.obs_to_tensor(observation)
-    with torch.no_grad():
-        return model.policy.get_distribution(tensor).get_actions(deterministic=True).cpu().numpy().reshape(model.action_space.shape)
-
-
-def evaluate(model,config,seeds,*,full=False,tick=None,environment=None,observation_pose=None,object_radius=None,
-             scene_profile=None,hand_eye_file=None,detailed_metrics=False,compact=False):
-    """Keep the PPO API and JSON contract while sharing task evaluation."""
-    def fingerprint():
-        return (hashes(model),model.num_timesteps,model._n_updates,optimizer_steps(model),optimizer_state_hash(model))
-    return evaluation.evaluate(lambda obs:deterministic_action(model,obs),config,seeds,
-        action_shape=model.action_space.shape,full=full,tick=tick,environment=environment,
-        observation_pose=observation_pose,object_radius=object_radius,
-        scene_profile=scene_profile,hand_eye_file=hand_eye_file,detailed_metrics=detailed_metrics,compact=compact,
-        state_fingerprint=fingerprint,sources=provenance,algorithm='PPO')
 
 
 class Audit(BaseCallback):

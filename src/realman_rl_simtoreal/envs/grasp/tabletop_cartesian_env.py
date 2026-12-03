@@ -5,32 +5,15 @@ import gymnasium as gym
 from gymnasium import spaces
 import mujoco
 import numpy as np
-from ...tasks.grasp.tabletop_cartesian import CartesianTabletopConfig as Config
-from ...simulation.runtime.tabletop import TabletopRuntime as Runtime
+from ...robot.gripper import CONTACT_MEASUREMENT, MAX_WIDTH
+from ...robot.observation_poses import OBSERVATION_POSES, REALMAN_TRANSFER_PROFILE, observation_preset
 from ...simulation.motion.cartesian_controller import CartesianController
-from ...simulation.devices.mujoco_gripper import MAX_WIDTH
+from ...simulation.runtime.tabletop import TabletopRuntime as Runtime
+from ...tasks.grasp.tabletop_cartesian import CartesianTabletopConfig as Config, sample_object_xy, stable_lift_contact
+from ...tasks.grasp.tabletop_cartesian_reward import calculate, potential
 from ...tasks.grasp.tabletop_policy_io import (
-    ACTION_CONTRACT, DELTA_JAW_ACTION_CONTRACT, POSE_ACTION_CONTRACT, POSE_DELTA_JAW_ACTION_CONTRACT,
-    VISION_OBSERVATION_FIELDS, action_contract,
+    action_contract, encode_state_observation, observation_fields,
 )
-from ...tasks.grasp.tabletop_cartesian_reward import calculate,potential
-from ...simulation.runtime.observation_presets import OBSERVATION_POSES, REALMAN_TRANSFER_PROFILE, observation_preset
-from ...simulation.physics.grasp_metrics import CONTACT_MEASUREMENT
-
-OBSERVATION_FIELDS=(
-    ('tcp_base_relative',3),('tcp_velocity',3),('object_tcp_relative',3),('goal_object_relative',3),
-    ('object_velocity',3),('object_angular_velocity',3),('gripper_width_velocity_reference',3),
-    ('pad_and_support_forces',3),('hold_progress',1),('cartesian_tracking_error',3),('ik_fraction',1))
-POSE_OBSERVATION_FIELDS=OBSERVATION_FIELDS+(
-    ('grasp_orientation_error',3),('tcp_angular_velocity',3),('angular_tracking_error',3))
-
-
-def observation_fields(config):
-    """返回当前模式按顺序排列的观测字段及维度。"""
-    if config.observation_source=='rgbd_hsv':
-        return VISION_OBSERVATION_FIELDS+POSE_OBSERVATION_FIELDS[-3:] if config.uses_orientation_actions else VISION_OBSERVATION_FIELDS
-    return POSE_OBSERVATION_FIELDS if config.uses_orientation_actions else OBSERVATION_FIELDS
-
 
 class TabletopCartesianEnv(gym.Env):
     """从固定观察位开始的笛卡尔桌面抓取环境。
@@ -60,8 +43,7 @@ class TabletopCartesianEnv(gym.Env):
         if self._closed:raise RuntimeError('Environment closed')
         if options:raise ValueError('Configure reset through the serialized Config')
         super().reset(seed=seed)
-        angle=self.np_random.uniform(0,2*np.pi);radius=self.config.object_radius*np.sqrt(self.np_random.uniform())
-        xy=np.asarray(self.config.object_xy)+radius*np.array([np.cos(angle),np.sin(angle)])
+        xy=sample_object_xy(self.np_random, self.config)
         self.startup,orientation=self.robot.prepare(xy,tick=self.startup_tick)
         self.controller=CartesianController(self.robot,orientation)
         self._jaw_reference=float(self.config.initial_width)
@@ -86,11 +68,7 @@ class TabletopCartesianEnv(gym.Env):
         self._max_grip_force=max(self._max_grip_force,float(min(forces[:2])))
         self._ever_lifted|=bilateral and row['support_clearance_m']>.003
         self._lost_ticks=self._lost_ticks+1 if self._ever_lifted and not bilateral else 0
-        position=np.asarray(row['object_position_m']);velocity=np.asarray(row['object_qvel'])
-        required=self.config.lift_height if self.config.success_height is None else self.config.success_height
-        good=(bilateral and forces[2]<.001 and row['support_clearance_m']>=required-self.config.height_tolerance
-              and np.linalg.norm((position-self.goal)[:2])<.003 and np.linalg.norm(velocity[:3])<.002
-              and np.linalg.norm(velocity[3:])<.1)
+        good=stable_lift_contact(self.config, self.goal, row, forces, bilateral)
         relative=np.asarray(row['object_relative_to_pads_m'])
         if good and self._anchor is not None and np.linalg.norm(relative-self._anchor)>=.002:good=False
         if good:
@@ -130,26 +108,16 @@ class TabletopCartesianEnv(gym.Env):
             startup=copy.deepcopy(self.startup),observation_valid=True,is_success=False,
             is_safety_failure=False,termination_reason=None,detail=None,**self._last_ik)
 
-    def _observation(self,info):
-        r=self.robot;tcp=np.asarray(info['tcp_position_m']);position=np.asarray(info['object_position_m'])
-        gripper=r.gripper
-        width_speed=gripper.get_velocity()
-        value=np.concatenate([
-            (tcp-r.base_position)/.5,np.asarray(info['tcp_velocity_m_s'])/.05,
-            (position-tcp)/.05,(self.goal-position)/.05,
-            np.asarray(info['object_velocity_m_s'])/.05,np.asarray(info['object_angular_velocity_rad_s'])/.1,
-            [info['gripper_width_m']/MAX_WIDTH,width_speed/.04,
-             (self._jaw_reference if self.config.jaw_control=='delta' else
-              gripper.get_reference_width())/MAX_WIDTH],
-            np.asarray(info['contact_forces_n'])/np.array([.2,.2,.1]),[self._stable_ticks/self._required_ticks],
-            (self.controller.reference-tcp)/.01,[self.controller.last_fraction]]).astype(np.float32)
-        # Fixed metric scaling; no IK-solved joint targets enter the observation.
-        value[6:12]=np.arcsinh(value[6:12]*5)
-        if self.config.uses_orientation_actions:
-            value=np.r_[value,np.asarray(info['grasp_orientation_error_vector'])/np.pi,
-                        np.asarray(info['tcp_angular_velocity_rad_s'])/.5,
-                        np.asarray(info['angular_tracking_error'])/.05].astype(np.float32)
-        if value.shape!=self.observation_space.shape or not np.isfinite(value).all():raise ValueError('Invalid observation')
+    def _observation(self, info):
+        gripper = self.robot.gripper
+        jaw_reference = self._jaw_reference if self.config.jaw_control == 'delta' else gripper.get_reference_width()
+        value = encode_state_observation(
+            info, self.robot.base_position, self.goal, gripper.get_velocity(), jaw_reference,
+            self._stable_ticks / self._required_ticks, self.controller.reference,
+            self.controller.last_fraction, self.config.uses_orientation_actions,
+        )
+        if value.shape != self.observation_space.shape or not np.isfinite(value).all():
+            raise ValueError('Invalid observation')
         return value
 
     def step(self,action):

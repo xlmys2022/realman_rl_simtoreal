@@ -10,9 +10,9 @@ from time import perf_counter
 import mujoco
 import numpy as np
 
-from ..hardware.realman_config import REALMAN_HARDWARE
+from ..robot.realman_config import REALMAN_HARDWARE
 from .realman_fk import RealManFK
-from ..simulation.motion.kinematics import rotation_vector
+from ..control.kinematics import rotation_vector
 
 POSITION_TOLERANCE_M = 1e-5
 ORIENTATION_TOLERANCE_RAD = 1e-4

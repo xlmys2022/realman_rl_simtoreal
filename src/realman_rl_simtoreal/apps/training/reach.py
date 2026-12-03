@@ -8,16 +8,14 @@ import numpy as np
 import torch
 from stable_baselines3.common.logger import configure
 
-from ...rl.ppo import (
-    PPOAudit, crossed_thresholds, evaluate_ppo, make_ppo, post_update_metrics,
-    save_ppo_checkpoint,
-)
+from ...rl.ppo import PPOAudit, crossed_thresholds, make_ppo, post_update_metrics, save_ppo_checkpoint
+from realman_rl_simtoreal.evaluation.reach import evaluate_ppo
 from ...rl.common.artifacts import (
     append_json, asset_hashes, optimizer_steps, parameter_hashes, versions, write_json,
 )
 from ...rl.common.env_factory import training_env
 from ...rl.common.logging import record_evaluation
-from ...rl.common.observation import observation_metadata, validate_model_observation
+from ...tasks.reach.observation import observation_metadata, validate_model_observation
 from ...tasks.reach.config import ppo_environment_config
 from ...utils.artifacts import file_sha256
 

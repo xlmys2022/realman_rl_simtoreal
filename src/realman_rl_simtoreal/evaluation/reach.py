@@ -6,7 +6,10 @@ import numpy as np
 from ..envs.factory import make_reach_env
 from ..tasks.reach.config import ENV_CONFIG
 from ..tasks.reach.reward import REWARD_COMPONENT_KEYS
-from ..rl.common.observation import ReachTransform, require_legacy
+from ..tasks.reach.observation import ReachTransform, require_legacy, validate_model_observation
+from ..monitoring.rollout import ActionClipStats
+from ..rl.common.artifacts import optimizer_steps, parameter_hashes
+from ..rl.common.inference import deterministic_action
 from ..utils.metrics import MotionStats
 from .baselines import rule_action
 from .metrics import summarize_episodes, summarize_bc_episodes
@@ -238,3 +241,46 @@ def evaluate_bc(name, seeds, *, policy=None, environment=None, state_digest=None
     return dict(policy=name,environment=config,summary=summary,episodes=episodes,records=records,
                 parameters_unchanged=True if policy is None or state_digest is not None else None,timing=dict(wall_s=wall,mean_step_s=float(np.mean(step_times)),
                                                      interaction_steps_per_s=len(step_times)/wall))
+
+
+def evaluate_ppo(model,transform,environment,seeds):
+    """独立回放 Reach，记录原始动作、裁剪和实测轨迹并核对权重。"""
+    validate_model_observation(model, transform)
+    before=parameter_hashes(model);counters=(model.num_timesteps,model._n_updates,optimizer_steps(model))
+    clipping=ActionClipStats();raw_actions=[];actual_positions=[]
+    class ObservedPolicy:
+        def predict(self,obs,deterministic):
+            if not deterministic:raise ValueError('Independent PPO evaluation must be deterministic')
+            action,state=model.predict(obs,deterministic=True)
+            raw=deterministic_action(model,obs)
+            clipping.observe(raw,action,model.action_space.low,model.action_space.high)
+            # SI goal keys survive the existing transform. Read-only records
+            # allow post-hoc clipping/direction audits without replay or IK.
+            raw_actions.append(raw.reshape(3).tolist())
+            actual_positions.append(np.asarray(obs['achieved_goal']).reshape(3).tolist())
+            return action,state
+    measured=evaluate('ppo',list(seeds),model=ObservedPolicy(),transform=transform,config=environment,
+                      gamma=model.gamma,collect_motion=True)
+    if parameter_hashes(model)!=before or counters!=(model.num_timesteps,model._n_updates,optimizer_steps(model)):
+        raise ValueError('Evaluation changed PPO parameters or optimization counters')
+    offset=0
+    for episode in measured['episodes']:
+        end=offset+episode['length'];stats=ActionClipStats()
+        episode['raw_actions']=raw_actions[offset:end]
+        episode['actual_positions_before_m']=actual_positions[offset:end]
+        for leg in episode.get('goal_results',[]):
+            begin,stop=leg['start_step'],leg['end_step']
+            leg['raw_actions']=episode['raw_actions'][begin:stop]
+            leg['actual_positions_before_m']=episode['actual_positions_before_m'][begin:stop]
+        stats.observe(episode['raw_actions'],episode['actions'],model.action_space.low,model.action_space.high)
+        episode['box_clipping']=stats.summary();offset=end
+    if offset!=len(raw_actions):raise ValueError('PPO evaluation action/episode records disagree')
+    scope='independent seeded random reachable targets'
+    if environment['target_mode']=='fixed':scope='one fixed target; repeated seeds do not test target generalization'
+    elif environment['target_mode']=='discrete':
+        scope=f"one episode per discrete candidate ({len(measured['episodes'])} unique positions); reset seeds are not random-position generalization"
+    if environment.get('goals_per_episode',1)>1:
+        scope=(f"independent seeded sequences with {environment['goals_per_episode']} goals each; "
+               'random validated starts, preserved physical state between goals')
+    measured.update(box_clipping=clipping.summary(),parameters_unchanged=True,goal_scope=scope)
+    return measured

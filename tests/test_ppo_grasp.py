@@ -14,7 +14,7 @@ import torch
 
 from realman_rl_simtoreal.paths import PROJECT_ROOT
 from realman_rl_simtoreal.envs.grasp.grasp_lift_env import GraspLiftEnv
-from realman_rl_simtoreal.rl.ppo_grasp import (
+from experiments.legacy.grasp_lift_ppo import (
     ENCODING,REWARD,PPOGraspEnv,encode,potential,shaped_reward,environment_config,
     aperture_score,make_training_env,load_checkpoint,evaluate_model,parameter_hashes,optimizer_steps)
 
@@ -160,7 +160,7 @@ class GraspPPORun(unittest.TestCase):
     def setUpClass(cls):
         cls.directory=tempfile.TemporaryDirectory()
         cls.folder=Path(cls.directory.name)/'ppo'
-        spec=importlib.util.spec_from_file_location('train_grasp',PROJECT_ROOT/'scripts/train/train_ppo_grasp_lift.py')
+        spec=importlib.util.spec_from_file_location('train_grasp',PROJECT_ROOT/'experiments/legacy/train_ppo_grasp_lift.py')
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
         cls.trainer=module
         args=SimpleNamespace(seed=2027,timesteps=64,n_envs=1,n_steps=32,batch_size=16,epochs=1,
@@ -205,7 +205,7 @@ class GraspPPORun(unittest.TestCase):
             np.testing.assert_array_equal(np.clip(record['raw_action'],-1,1),record['action'])
 
     def test_changed_encoding_and_reward_contracts_are_rejected(self):
-        from realman_rl_simtoreal.rl.ppo_grasp import validate_model
+        from experiments.legacy.grasp_lift_ppo import validate_model
         for key in ('encoding','reward'):
             config=copy.deepcopy(self.config)
             if key=='encoding':config[key]['name']='different'

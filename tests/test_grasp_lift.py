@@ -13,7 +13,7 @@ import numpy as np
 from realman_rl_simtoreal.envs.grasp.grasp_lift_env import GraspLiftEnv
 from realman_rl_simtoreal.evaluation.grasp_lift import rollout, summarize
 from realman_rl_simtoreal.evaluation.grasp_lift import experiment_metadata
-from realman_rl_simtoreal.simulation.motion.kinematics import IKResult
+from realman_rl_simtoreal.control.kinematics import IKResult
 from realman_rl_simtoreal.tasks.grasp.lift import GRASP_LIFT_CONFIG
 
 

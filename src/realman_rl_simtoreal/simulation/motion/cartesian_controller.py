@@ -1,19 +1,7 @@
 """将桌面抓取环境给出的 TCP 增量转为受工作空间、关节速率和碰撞约束的关节参考值。"""
 import numpy as np
-import mujoco
-from .cartesian_request import limit_tcp_request, project_tcp_reference
-from .kinematics import rotation_vector
-
-
-def rotation_matrix(vector):
-    """将世界系轴角向量（rad）转换为 3×3 旋转矩阵。"""
-    vector=np.asarray(vector,dtype=float)
-    angle=float(np.linalg.norm(vector))
-    if angle<1e-15:return np.eye(3)
-    quaternion=np.empty(4);matrix=np.empty(9)
-    mujoco.mju_axisAngle2Quat(quaternion,vector/angle,angle)
-    mujoco.mju_quat2Mat(matrix,quaternion)
-    return matrix.reshape(3,3)
+from ...control.cartesian import limit_tcp_request, project_tcp_reference
+from ...control.kinematics import rotation_matrix, rotation_vector
 
 
 class CartesianController:

@@ -5,9 +5,9 @@ import unittest
 
 import numpy as np
 
-from realman_rl_simtoreal.deployment.ppo_telemetry import collect_ppo_telemetry
+from realman_rl_simtoreal.monitoring.communication import collect_communication_telemetry
 from realman_rl_simtoreal.hardware import HardwareTimeout
-from realman_rl_simtoreal.hardware.realman import ArmState, GripperState
+from realman_rl_simtoreal.robot.state import ArmState, GripperState
 
 
 class Clock:
@@ -71,7 +71,7 @@ class PpoTelemetryTests(unittest.TestCase):
         clock = Clock()
         arm = Arm(clock, [0.004]*3)
         jaw = Jaw(clock, [0.008]*3)
-        report = collect_ppo_telemetry(arm, jaw, cycles=3, clock=clock, wait=clock.wait)
+        report = collect_communication_telemetry(arm, jaw, cycles=3, clock=clock, wait=clock.wait)
         self.assertEqual(report["control_period_s"], 0.05)
         self.assertEqual(report["scope"], "read_only_host_polling")
         np.testing.assert_allclose(arm.query_starts, [0., .05, .10])
@@ -90,7 +90,7 @@ class PpoTelemetryTests(unittest.TestCase):
         clock = Clock()
         arm = Arm(clock, [.12, .002])
         jaw = Jaw(clock, [.003])
-        report = collect_ppo_telemetry(arm, jaw, cycles=4, clock=clock, wait=clock.wait)
+        report = collect_communication_telemetry(arm, jaw, cycles=4, clock=clock, wait=clock.wait)
         self.assertEqual([row["status"] for row in report["cycles"]],
                          ["sampled", "skipped", "skipped", "sampled"])
         np.testing.assert_allclose(arm.query_starts, [0., .15])
@@ -104,7 +104,7 @@ class PpoTelemetryTests(unittest.TestCase):
         clock = Clock()
         arm = Arm(clock, [None, .003], collision_stage=0, error_codes=(42,))
         jaw = Jaw(clock, [.002, .002], online=False)
-        report = collect_ppo_telemetry(arm, jaw, cycles=2, clock=clock, wait=clock.wait)
+        report = collect_communication_telemetry(arm, jaw, cycles=2, clock=clock, wait=clock.wait)
         self.assertIn("HardwareTimeout", report["cycles"][0]["arm"]["error"])
         self.assertFalse(report["cycles"][0]["gripper"]["online"])
         self.assertIn("health_error", report["cycles"][0]["gripper"])

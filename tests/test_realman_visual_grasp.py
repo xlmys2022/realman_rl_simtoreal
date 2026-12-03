@@ -8,25 +8,27 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from realman_rl_simtoreal.deployment.calibration import DEFAULT_CALIBRATION, load_calibration
+from realman_rl_simtoreal.perception.calibration import DEFAULT_CALIBRATION, load_calibration
 from realman_rl_simtoreal.deployment.grasp_config import (
     GraspGeometry, GraspSite, grasp_site, gripper_limits, gripper_opening_limits,
 )
-from realman_rl_simtoreal.deployment.real_grasp import GRASP_STAGES, check_tcp_path, execute_grasp, plan_grasp
-from realman_rl_simtoreal.deployment.vision import RealCubeLocalizer, StationaryCube, cube_outline_yaw
+from realman_rl_simtoreal.hardware.workcell import check_tcp_path
+from realman_rl_simtoreal.deployment.real_grasp import GRASP_STAGES, execute_grasp, plan_grasp
+from realman_rl_simtoreal.perception.localization import RealCubeLocalizer, StationaryCube, cube_outline_yaw
 from realman_rl_simtoreal.hardware import HardwareError
-from realman_rl_simtoreal.hardware.realman import ArmState, GripperState, RealManGripper
+from realman_rl_simtoreal.robot.state import ArmState, GripperState
+from realman_rl_simtoreal.hardware.gripper import RealManGripper
 from realman_rl_simtoreal.hardware.safety import GripperLimits, MotionLimits, MotionSafetyError
 from realman_rl_simtoreal.paths import PROJECT_ROOT, TABLETOP_CARTESIAN_REALMAN_SCENE
 from realman_rl_simtoreal.perception.rgbd import RgbdFrame
-from realman_rl_simtoreal.simulation.motion.tool_kinematics import ToolKinematics
+from realman_rl_simtoreal.control.kinematics import ToolKinematics
 from realman_rl_simtoreal.simulation.physics.model import load_model
-from realman_rl_simtoreal.utils.geometry import inverse, transform
+from realman_rl_simtoreal.robot.geometry import inverse, transform
 
 
 class VisualGraspTests(unittest.TestCase):
     def setUp(self):
-        self.calibration = load_calibration(DEFAULT_CALIBRATION.with_name("calibration.20261126.json"))
+        self.calibration = load_calibration(PROJECT_ROOT / "experiments/realman/configs/calibration.20261126.json")
         self.edge = self.calibration.cube_edge_m
         motion = MotionLimits((.1, -.2, -.03), (.55, .2, .5), self.calibration.T_flange_tcp,
                               8, .03, .11, 10.)
@@ -246,7 +248,7 @@ class VisualGraspTests(unittest.TestCase):
                 locator.estimate_stationary(None, None, max_spread_m=.003)
 
     def test_read_only_entry_does_not_dispatch_jaw_command(self):
-        script = run_path(str(PROJECT_ROOT / "scripts/demos/grasp_real_cube.py"))
+        script = run_path(str(PROJECT_ROOT / "scripts/deploy/grasp_real_cube.py"))
         main = script["main"]
         _, _, arm, gripper = self.fake_devices()
         device = Mock()
@@ -280,7 +282,7 @@ class VisualGraspTests(unittest.TestCase):
             gripper_opening_limits(data)
 
     def test_survey_reads_tool_and_target_with_only_the_measured_table_height(self):
-        main = run_path(str(PROJECT_ROOT / "scripts/demos/grasp_real_cube.py"))["main"]
+        main = run_path(str(PROJECT_ROOT / "scripts/deploy/grasp_real_cube.py"))["main"]
         _, commands, arm, gripper = self.fake_devices()
         arm.read_state.return_value = arm.check_motion_ready()
         arm.identity = {"model": "test"}

@@ -16,8 +16,8 @@ import numpy as np
 from realman_rl_simtoreal.paths import OUTPUTS
 from realman_rl_simtoreal.simulation.physics.joint_control import advance_synchronized_cycle, validate_target
 from realman_rl_simtoreal.simulation.physics.grasp_contact import load_experiment, ContactRecorder
-from realman_rl_simtoreal.simulation.devices.mujoco_gripper import angle_to_width, width_to_angle
-from realman_rl_simtoreal.simulation.motion.kinematics import Kinematics
+from realman_rl_simtoreal.robot.gripper import angle_to_width, width_to_angle
+from realman_rl_simtoreal.control.kinematics import Kinematics
 from realman_rl_simtoreal.simulation.physics.model import require
 
 CASES = dict(normal=dict(), no_close=dict(close=False), release=dict(release=True),

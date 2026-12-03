@@ -1,9 +1,11 @@
 """定义桌面笛卡尔抓取的观察位、动作与传感器参数，以及课程完成门槛。"""
 from dataclasses import asdict, dataclass, replace
 import math
-from ...deployment.calibration import DEFAULT_CALIBRATION, EXAMPLE_CALIBRATION, load_calibration, load_hsv
-from ...hardware.realman_config import REALMAN_TABLETOP
-from ...simulation.runtime.observation_presets import (
+
+import numpy as np
+from ...perception.calibration import DEFAULT_CALIBRATION, EXAMPLE_CALIBRATION, load_calibration, load_hsv
+from ...robot.realman_config import REALMAN_TABLETOP
+from ...robot.observation_poses import (
     OBSERVATION_POSES, REALMAN_TRANSFER_MAX_OBJECT_RADIUS_M, REALMAN_TRANSFER_PROFILE, SCENE_PROFILES, observation_preset,
 )
 
@@ -63,7 +65,6 @@ class CartesianTabletopConfig:
     vision_initial_only: bool = False
 
     def __post_init__(self):
-        import numpy as np
         if self.scene_profile not in SCENE_PROFILES:
             raise ValueError(f"Unknown tabletop scene profile: {self.scene_profile}")
         nominal = self.scene_profile != "legacy"
@@ -218,3 +219,19 @@ def environment_config(stage,*,observation_pose='table_down',control_mode='auto'
     if cfg.observation_pose=='forward' and not cfg.uses_orientation_actions:
         raise ValueError('A forward tabletop grasp start requires pose control so PPO can turn the gripper')
     return cfg
+
+
+def sample_object_xy(rng, config):
+    """按原采样次序在工位圆盘内均匀取世界系 XY（m）。"""
+    angle = rng.uniform(0, 2*np.pi)
+    radius = config.object_radius*np.sqrt(rng.uniform())
+    return np.asarray(config.object_xy)+radius*np.array([np.cos(angle), np.sin(angle)])
+
+
+def stable_lift_contact(config, goal, row, forces, bilateral):
+    """物理步的保持判据。双侧接触、净空、位置和速度须同时达标。"""
+    position=np.asarray(row['object_position_m']);velocity=np.asarray(row['object_qvel'])
+    required=config.lift_height if config.success_height is None else config.success_height
+    return (bilateral and forces[2]<.001 and row['support_clearance_m']>=required-config.height_tolerance
+          and np.linalg.norm((position-goal)[:2])<.003 and np.linalg.norm(velocity[:3])<.002
+          and np.linalg.norm(velocity[3:])<.1)

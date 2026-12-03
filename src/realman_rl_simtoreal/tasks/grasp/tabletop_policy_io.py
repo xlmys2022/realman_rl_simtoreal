@@ -1,14 +1,14 @@
 """桌面策略的无设备编解码。米制本体数据与 RGB-D 跟踪状态都由调用端提供。"""
 
-from dataclasses import dataclass
-
 import numpy as np
 
-from ...deployment.calibration import DEFAULT_CALIBRATION, load_calibration
-from ...hardware.realman_config import REALMAN_TABLETOP
+from ...perception.calibration import DEFAULT_CALIBRATION, load_calibration
+from ...robot.gripper import MAX_WIDTH
+from ...robot.state import CartesianFeedback
+from ...robot.realman_config import REALMAN_TABLETOP
 from ...perception.rgbd import OrangeCubeDetector, UprightCubeDetector, VisualTracker
-from ...simulation.motion.cartesian_request import CartesianActionRequest, limit_tcp_request
-from ...simulation.runtime.observation_presets import REALMAN_TRANSFER_PROFILE
+from ...control.cartesian import CartesianActionRequest, limit_tcp_request
+from ...robot.observation_poses import REALMAN_TRANSFER_PROFILE
 
 
 # v4 checkpoint 固定的开口归一化尺度，取自原仿真夹爪可达间距。
@@ -35,6 +35,42 @@ VISION_CONTRACT = dict(name='wrist_rgbd_hsv_cube_v4',
     object_pose_truth=False, object_velocity_truth=False, contact_force_observations=False,
     privileged_hold_progress=False, completion_source='camera_visual_hold_with_settling_margin',
     neural_control='zero_anchored_cartesian_network', privileged_reward_and_success_audit=True)
+
+
+OBSERVATION_FIELDS=(
+    ('tcp_base_relative',3),('tcp_velocity',3),('object_tcp_relative',3),('goal_object_relative',3),
+    ('object_velocity',3),('object_angular_velocity',3),('gripper_width_velocity_reference',3),
+    ('pad_and_support_forces',3),('hold_progress',1),('cartesian_tracking_error',3),('ik_fraction',1))
+POSE_OBSERVATION_FIELDS=OBSERVATION_FIELDS+(
+    ('grasp_orientation_error',3),('tcp_angular_velocity',3),('angular_tracking_error',3))
+
+
+def observation_fields(config):
+    """返回当前模式按顺序排列的观测字段及维度。"""
+    if config.observation_source=='rgbd_hsv':
+        return VISION_OBSERVATION_FIELDS+POSE_OBSERVATION_FIELDS[-3:] if config.uses_orientation_actions else VISION_OBSERVATION_FIELDS
+    return POSE_OBSERVATION_FIELDS if config.uses_orientation_actions else OBSERVATION_FIELDS
+
+
+def encode_state_observation(info, base_position, goal, width_speed, jaw_reference, hold_progress,
+                             tcp_reference, ik_fraction, with_orientation):
+    """编码原真值观测。位置输入为世界系 m，输出各通道按原 checkpoint 尺度排列。"""
+    tcp = np.asarray(info['tcp_position_m'])
+    position = np.asarray(info['object_position_m'])
+    value = np.concatenate([
+        (tcp-base_position)/.5, np.asarray(info['tcp_velocity_m_s'])/.05,
+        (position-tcp)/.05, (goal-position)/.05,
+        np.asarray(info['object_velocity_m_s'])/.05, np.asarray(info['object_angular_velocity_rad_s'])/.1,
+        [info['gripper_width_m']/MAX_WIDTH, width_speed/.04, jaw_reference/MAX_WIDTH],
+        np.asarray(info['contact_forces_n'])/np.array([.2,.2,.1]), [hold_progress],
+        (tcp_reference-tcp)/.01, [ik_fraction],
+    ]).astype(np.float32)
+    value[6:12] = np.arcsinh(value[6:12]*5)
+    if with_orientation:
+        value = np.r_[value, np.asarray(info['grasp_orientation_error_vector'])/np.pi,
+                      np.asarray(info['tcp_angular_velocity_rad_s'])/.5,
+                      np.asarray(info['angular_tracking_error'])/.05].astype(np.float32)
+    return value
 
 
 def vision_contract(config):
@@ -131,38 +167,6 @@ def encode_visual_observation(tcp, tcp_velocity, offset, goal_error, visual, *, 
         [min(hold/hold_required, 1.)], tracking_error/.01, [ik_fraction]]).astype(np.float32)
 
 
-@dataclass(frozen=True)
-class VisualPolicyProprioception:
-    """同一控制时刻的实测 TCP、开口、控制器参考与可选的夹持确认。"""
-
-    timestamp_s: float
-    tcp_base_m: np.ndarray
-    tcp_velocity_base_m_s: np.ndarray
-    gripper_width_m: float
-    gripper_width_velocity_m_s: float
-    jaw_reference_m: float
-    tcp_reference_base_m: np.ndarray
-    ik_fraction: float
-    grip_contact: bool | None = None
-
-    def __post_init__(self):
-        for name in ('tcp_base_m', 'tcp_velocity_base_m_s', 'tcp_reference_base_m'):
-            vector = np.asarray(getattr(self, name), dtype=float)
-            if vector.shape != (3,) or not np.isfinite(vector).all():
-                raise ValueError(f'{name} requires a measured or controller-reported finite Base vector')
-            object.__setattr__(self, name, vector)
-        for name in ('timestamp_s', 'gripper_width_m', 'gripper_width_velocity_m_s', 'jaw_reference_m', 'ik_fraction'):
-            value = np.asarray(getattr(self, name), dtype=float)
-            if value.shape != () or not np.isfinite(value):
-                raise ValueError(f'{name} requires a finite value in the agreed SI units')
-            object.__setattr__(self, name, value.item())
-        # 物理仿真可能读到受压的微小有符号间距，参考值仍必须是非负米值。
-        if self.jaw_reference_m < 0 or not 0 <= self.ik_fraction <= 1:
-            raise ValueError('Jaw reference must be non-negative and the IK fraction must be in [0, 1]')
-        if self.grip_contact is not None and type(self.grip_contact) is not bool:
-            raise ValueError('Gripper contact feedback must be boolean or unavailable')
-
-
 class VisualPolicyObserver:
     """两端共用首帧目标、物体估计、夹持置信度和保持时间。"""
 
@@ -183,7 +187,7 @@ class VisualPolicyObserver:
     def needs_camera(self):
         return not self.config.vision_initial_only or self.initial_detection is None
 
-    def observe(self, sample: VisualPolicyProprioception, visual):
+    def observe(self, sample: CartesianFeedback, visual):
         if self.config.vision_initial_only:
             if self.initial_detection is None:
                 if visual is None or not visual['visible'] or visual['expired']:

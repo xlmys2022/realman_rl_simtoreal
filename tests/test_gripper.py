@@ -16,8 +16,9 @@ import numpy as np
 
 from realman_rl_simtoreal.paths import GRIPPER_ASSETS, GRIPPER_SCENE, PROJECT_ROOT
 from realman_rl_simtoreal.simulation.physics import joint_control as control
-from realman_rl_simtoreal.simulation.devices.mujoco_gripper import Gripper, SIGNS, MAX_WIDTH, angle_to_width, width_to_angle
-from realman_rl_simtoreal.simulation.motion.kinematics import Kinematics
+from realman_rl_simtoreal.simulation.devices.mujoco_gripper import Gripper
+from realman_rl_simtoreal.robot.gripper import SIGNS, MAX_WIDTH, angle_to_width, width_to_angle
+from realman_rl_simtoreal.control.kinematics import Kinematics
 from realman_rl_simtoreal.simulation.physics.model import load_model, initialize, gravity_torque
 
 

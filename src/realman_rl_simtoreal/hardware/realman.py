@@ -1,52 +1,22 @@
-"""RML63II-6FB 和控制器内置 EG2-4C2 接口，连接和查询均为只读。"""
+"""RML63II-6FB 状态、经确认的 MoveJ/MoveL 和故障止停。"""
 
 from contextlib import contextmanager
-from ctypes import byref
 from dataclasses import dataclass
-from functools import lru_cache
-from importlib import import_module
-from ipaddress import IPv4Address
-from threading import Lock, RLock
 from time import monotonic, sleep
 
 import numpy as np
 
+from ..robot.state import ArmState
 from ..paths import ROBOT_MODEL
-from ..utils.geometry import euler_matrix, modified_dh_transform, transform
+from ..robot.geometry import euler_matrix, modified_dh_transform, transform
 from . import HardwareError, HardwareTimeout
-from .realman_config import REALMAN_HARDWARE, REALMAN_TABLETOP
-from .safety import GripperLimits, GripperOpeningLimits, MotionLimits, MotionSafetyError, MotionSpeedMonitor
+from .sdk import RealManConnection
+from ..robot.realman_config import REALMAN_HARDWARE, REALMAN_TABLETOP
+from .safety import MotionLimits, MotionSafetyError, MotionSpeedMonitor
 
 
 @dataclass(frozen=True)
-class ArmState:
-    joint_deg: np.ndarray
-    controller_pose_m_rad: np.ndarray
-    T_base_flange: np.ndarray
-    error_codes: tuple[int, ...]
-    request_start_s: float
-    request_end_s: float
-
-    @property
-    def timestamp_s(self):
-        """控制器查询收发中点，使用主机单调时钟，单位秒。"""
-        return (self.request_start_s + self.request_end_s) / 2
-
-
-@dataclass(frozen=True)
-class GripperState:
-    online: bool
-    enabled: bool
-    opening_raw: int
-    force_g: int
-    temperature_c: int
-    mode: int
-    error: int
-    timestamp_s: float
-
-
-@dataclass(frozen=True)
-class _MotionSnapshot:
+class MotionSnapshot:
     state: ArmState
     tcp: np.ndarray
     rotation: np.ndarray
@@ -54,24 +24,6 @@ class _MotionSnapshot:
     joint_low: np.ndarray
     joint_high: np.ndarray
     collision_stage: int
-
-
-def _check_status(operation, status):
-    if status == -2:
-        raise HardwareTimeout(f"{operation} 接收失败或超时（SDK {status}）")
-    if status != 0:
-        raise HardwareError(f"{operation} 失败（SDK {status}）")
-
-
-@lru_cache(maxsize=1)
-def _load_sdk():
-    try:
-        sdk = import_module("Robotic_Arm.rm_robot_interface")
-    except (ImportError, OSError) as exc:
-        raise HardwareError(f"无法加载 RealMan SDK，请安装 requirements-vendor.txt · {exc}") from exc
-    # 单线程模式逐条等待回执，由适配器管理采样与运动超时。
-    _check_status("初始化 RealMan SDK", sdk.rm_init(sdk.rm_thread_mode_e.RM_SINGLE_MODE_E))
-    return sdk
 
 
 def _six(values, label):
@@ -87,52 +39,31 @@ def _six(values, label):
 class RealManArm:
     """with 块管理连接。动作须显式启用、提供现场限值并逐条人工确认。"""
 
-    # SDK 的返回超时是进程级设置，一个进程只维护一个受管连接。
-    _session_lock = Lock()
-
     def __init__(self, ip, *, port=8080, timeout_ms=500, enable_motion=False, limits=None, confirm=None):
-        self.ip = str(IPv4Address(ip))
-        if type(port) is not int or not 1 <= port <= 65535:
-            raise ValueError("控制器端口必须为 1–65535")
-        if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60_000:
-            raise ValueError("控制器通信超时必须为 1–60000 ms")
+        self._connection = RealManConnection(ip, port, timeout_ms)
         if enable_motion is True and not isinstance(limits, MotionLimits):
             raise ValueError("启用运动需要显式提供现场 MotionLimits")
-        self.port = port
-        self.timeout_ms = timeout_ms
+        self.ip = self._connection.ip
+        self.port = self._connection.port
+        self.timeout_ms = self._connection.timeout_ms
         self._motion_enabled = enable_motion is True
         self._limits = limits
         self._confirm = confirm
-        self._lock = RLock()
-        self._owns_session = False
-        self._connected = False
-        self._client = None
+        self._lock = self._connection.lock
         self._faulted = False
         self._mdh = None
         self.identity = None
 
     def __enter__(self):
         with self._lock:
-            if not self._session_lock.acquire(blocking=False):
-                raise HardwareError("本进程已有 RealMan 连接")
-            self._owns_session = True
+            self._connection.open()
             try:
-                sdk = _load_sdk()
-                self._client = sdk.RoboticArm()
-                self._client.rm_set_timeout(self.timeout_ms)
-                try:
-                    handle = self._client.rm_create_robot_arm(self.ip, self.port)
-                except (ValueError, OSError) as exc:
-                    raise HardwareError(f"连接 RealMan {self.ip}:{self.port} 失败 · {exc}") from exc
-                if handle.id <= 0:
-                    raise HardwareError(f"连接 RealMan {self.ip}:{self.port} 失败（句柄 {handle.id}）")
-                self._connected = True
-                self.identity = self._read_identity(sdk)
+                self.identity = self._read_identity()
                 self._require_real_mode()
-                dh = self._read("rm_get_DH_data")
+                dh = self._connection.read("rm_get_DH_data")
                 if not isinstance(dh, dict):
                     raise HardwareError("控制器 DH 回包格式无效")
-                # 使用本次从控制器读回的 DH，避免依赖切换中的工具或工作坐标系。
+                # 活动工具系可变，法兰 FK 使用本次连接从控制器读回的 DH。
                 self._mdh = np.column_stack([
                     _six(dh.get("a"), "控制器 DH a"), _six(dh.get("d"), "控制器 DH d"),
                     np.deg2rad(_six(dh.get("alpha"), "控制器 DH alpha")),
@@ -152,53 +83,22 @@ class RealManArm:
             exc.add_note(str(close_error))
 
     def close(self):
-        with self._lock:
-            if not self._owns_session:
-                return
-            try:
-                if self._client is not None and getattr(self._client, "handle", None):
-                    _check_status("断开 RealMan", self._client.rm_delete_robot_arm())
-            finally:
-                self._connected = False
-                self._client = None
-                self._owns_session = False
-                self._session_lock.release()
+        self._connection.close()
 
-    def _read_identity(self, sdk):
+    def _read_identity(self):
         # SDK 的字符串 RML_63 合并了多代型号，需核对原始枚举。
-        info = sdk.rm_robot_info_t()
-        _check_status("rm_get_robot_info", sdk.rm_get_robot_info(self._client.handle, byref(info)))
-        identity = {
-            "arm_model_value": info.arm_model,
-            "force_type_value": info.force_type,
-            "arm_dof": info.arm_dof,
-            "controller_generation": info.robot_controller_version,
-        }
+        identity, expected_force = self._connection.read_identity()
         expected = REALMAN_HARDWARE
-        if (info.arm_model != expected.sdk_arm_model_value
-                or info.force_type != int(sdk.rm_force_type_e.RM_MODEL_RM_ISF_E)
-                or info.arm_dof != expected.arm_dof
-                or info.robot_controller_version != expected.controller_generation):
+        if (identity["arm_model_value"] != expected.sdk_arm_model_value
+                or identity["force_type_value"] != expected_force
+                or identity["arm_dof"] != expected.arm_dof
+                or identity["controller_generation"] != expected.controller_generation):
             raise HardwareError(f"控制器与项目已核实的 {ROBOT_MODEL} 构型不匹配 · {identity}")
         return {"model": ROBOT_MODEL, **identity}
 
     def _require_real_mode(self):
-        if self._read("rm_get_arm_run_mode") != 1:
+        if self._connection.read("rm_get_arm_run_mode") != 1:
             raise HardwareError("控制器未处于真实模式，请在示教器检查当前模式")
-
-    def _read(self, operation):
-        if not self._connected:
-            raise HardwareError("RealMan 未连接")
-        status, data = getattr(self._client, operation)()
-        _check_status(operation, status)
-        return data
-
-    def _set_receive_timeout(self, timeout_ms):
-        """在本进程独占 SDK 连接期间调整单条指令的接收期限。"""
-        with self._lock:
-            if not self._connected:
-                raise HardwareError("RealMan 未连接")
-            self._client.rm_set_timeout(timeout_ms)
 
     @contextmanager
     def motion_limits(self, limits):
@@ -216,14 +116,14 @@ class RealManArm:
         """读取控制器当前工作系和工具系配置，保留 SDK 的 m/rad 表示。"""
         with self._lock:
             return {
-                "work": self._read("rm_get_current_work_frame"),
-                "tool": self._read("rm_get_current_tool_frame"),
+                "work": self._connection.read("rm_get_current_work_frame"),
+                "tool": self._connection.read("rm_get_current_tool_frame"),
             }
 
     def read_tool_voltage(self):
         """读取控制器配置的末端输出电压（V），供夹爪离线排查。"""
         with self._lock:
-            code = self._read("rm_get_tool_voltage")
+            code = self._connection.read("rm_get_tool_voltage")
         voltage_by_code = {0: 0, 1: 5, 2: 12, 3: 24}
         if type(code) is not int or code not in voltage_by_code:
             raise HardwareError(f"控制器末端供电枚举无效 · {code}")
@@ -232,15 +132,15 @@ class RealManArm:
     def read_kinematic_parameters(self):
         """只读查询 DH、方向定义所用的关节限位和控制器速度配置。"""
         with self._lock:
-            return dict(dh=self._read("rm_get_DH_data"),
-                        joint_min_deg=self._read("rm_get_joint_min_pos"),
-                        joint_max_deg=self._read("rm_get_joint_max_pos"),
-                        joint_max_speed_deg_s=self._read("rm_get_joint_max_speed"))
+            return dict(dh=self._connection.read("rm_get_DH_data"),
+                        joint_min_deg=self._connection.read("rm_get_joint_min_pos"),
+                        joint_max_deg=self._connection.read("rm_get_joint_max_pos"),
+                        joint_max_speed_deg_s=self._connection.read("rm_get_joint_max_speed"))
 
     def read_state(self):
         with self._lock:
             began = monotonic()
-            raw = self._read("rm_get_current_arm_state")
+            raw = self._connection.read("rm_get_current_arm_state")
             ended = monotonic()
             if not isinstance(raw, dict):
                 raise HardwareError("控制器当前状态回包格式无效")
@@ -260,12 +160,11 @@ class RealManArm:
                 flange = flange @ modified_dh_transform(a, d, alpha, offset + angle)
             return ArmState(joint, pose, flange, errors, began, ended)
 
-    def _trajectory(self):
-        data = self._client.rm_get_arm_current_trajectory()
-        _check_status("rm_get_arm_current_trajectory", data["return_code"])
-        return data["trajectory_type"]
+    def read_trajectory(self):
+        """读回控制器轨迹类型枚举。0 表示无活动轨迹。"""
+        return self._connection.read_trajectory()
 
-    def _require_motion_enabled(self):
+    def require_motion_enabled(self):
         if not self._motion_enabled or self._faulted:
             raise MotionSafetyError("运动已禁用或当前连接已因运动异常锁定")
 
@@ -291,7 +190,7 @@ class RealManArm:
     def read_collision_stage(self):
         """只读查询控制器的动力学碰撞等级，0 表示关闭。"""
         with self._lock:
-            stage = self._read("rm_get_collision_stage")
+            stage = self._connection.read("rm_get_collision_stage")
             if type(stage) is not int or not 0 <= stage <= 8:
                 raise HardwareError("控制器碰撞防护等级回包无效")
             return stage
@@ -299,13 +198,13 @@ class RealManArm:
     def read_max_line_speed(self):
         """控制器末端线速度上限，单位 m/s。"""
         with self._lock:
-            return self._read("rm_get_arm_max_line_speed")
+            return self._connection.read("rm_get_arm_max_line_speed")
 
     def read_joint_bounds(self):
         """当前控制器的关节限位，单位度。"""
         with self._lock:
-            low = _six(self._read("rm_get_joint_min_pos"), "控制器关节下限")
-            high = _six(self._read("rm_get_joint_max_pos"), "控制器关节上限")
+            low = _six(self._connection.read("rm_get_joint_min_pos"), "控制器关节下限")
+            high = _six(self._connection.read("rm_get_joint_max_pos"), "控制器关节上限")
             if np.any(low >= high):
                 raise MotionSafetyError("控制器关节限位无效")
             return low, high
@@ -333,26 +232,28 @@ class RealManArm:
             self._limits.require_in_workspace(tcp[:3, 3], "实测 TCP")
         return tcp[:3, 3], tcp[:3, :3]
 
-    def _motion_snapshot(self, *, check_workspace=True):
-        if not isinstance(self._limits, MotionLimits):
-            raise MotionSafetyError("检查运动条件需要现场 MotionLimits")
-        self._require_real_mode()
-        tool = self._controller_tool()
-        collision_stage = self._require_collision_protection()
-        low, high = self.read_joint_bounds()
-        if self._trajectory() != 0:  # RM_NO_PLANNING_E
-            raise MotionSafetyError("控制器已有活动轨迹")
-        state = self.read_state()
-        tcp, rotation = self._check_motion_state(state, low, high, tool, check_workspace=check_workspace)
-        return _MotionSnapshot(state, tcp, rotation, tool, low, high, collision_stage)
+    def motion_snapshot(self, *, check_workspace=True):
+        """只读取得停稳机械臂、控制器限位、活动工具系及碰撞防护等级。"""
+        with self._lock:
+            if not isinstance(self._limits, MotionLimits):
+                raise MotionSafetyError("检查运动条件需要现场 MotionLimits")
+            self._require_real_mode()
+            tool = self._controller_tool()
+            collision_stage = self._require_collision_protection()
+            low, high = self.read_joint_bounds()
+            if self.read_trajectory() != 0:  # RM_NO_PLANNING_E
+                raise MotionSafetyError("控制器已有活动轨迹")
+            state = self.read_state()
+            tcp, rotation = self._check_motion_state(state, low, high, tool, check_workspace=check_workspace)
+            return MotionSnapshot(state, tcp, rotation, tool, low, high, collision_stage)
 
     def check_motion_ready(self):
         """读取并核对有待人工确认的运动条件，不向控制器发送动作。"""
         with self._lock:
-            return self._motion_snapshot().state
+            return self.motion_snapshot().state
 
     @staticmethod
-    def _require_same_start(preview, live, *, position_tolerance_m=0.001):
+    def require_same_start(preview, live, *, position_tolerance_m=0.001):
         if (not np.allclose(preview.controller_tool, live.controller_tool, atol=1e-6, rtol=0)
                 or np.max(np.abs(preview.state.joint_deg - live.state.joint_deg)) > 0.05
                 or np.linalg.norm(preview.tcp - live.tcp) > position_tolerance_m):
@@ -361,16 +262,16 @@ class RealManArm:
     def _send_linear_pose(self, pose, speed_pct):
         # 一条独立、无交融、非阻塞的直线。调用方负责确认、路径和反馈检查。
         with self._lock:
-            self._require_motion_enabled()
-            _check_status("rm_movel", self._client.rm_movel(pose.tolist(), speed_pct, 0, 0, 0))
+            self.require_motion_enabled()
+            self._connection.command("rm_movel", pose.tolist(), speed_pct, 0, 0, 0)
 
     def stop_motion(self):
         """请求停止当前轨迹，并锁定本会话的后续运动。"""
         with self._lock:
-            if not self._motion_enabled or not self._connected:
+            if not self._motion_enabled or not self._connection.connected:
                 raise MotionSafetyError("轨迹停止需要已启用运动的连接")
             self._faulted = True
-            _check_status("rm_set_arm_stop", self._client.rm_set_arm_stop())
+            self._connection.command("rm_set_arm_stop")
 
     def _stop_after_motion_error(self, error):
         try:
@@ -388,14 +289,14 @@ class RealManArm:
     def move_joint_path(self, waypoints_deg, *, speed_pct, action, preflight, interlock, record=None):
         """一次确认分段路径，每段从实测停点重新核验，并等待到位。"""
         with self._lock:
-            self._require_motion_enabled()
+            self.require_motion_enabled()
             targets = [_six(point, "关节运动目标") for point in waypoints_deg]
             if not targets:
                 raise MotionSafetyError("关节路径至少需要一个目标")
             limits = self._limits
             if type(speed_pct) is not int or not 1 <= speed_pct <= limits.max_speed_pct:
                 raise MotionSafetyError("关节运动速度百分比超出现场限值")
-            preview = self._motion_snapshot()
+            preview = self.motion_snapshot()
             if any(np.any((target < preview.joint_low) | (target > preview.joint_high)) for target in targets):
                 raise MotionSafetyError("关节运动目标超出控制器关节限位")
             preflight(preview, targets[0])
@@ -407,9 +308,9 @@ class RealManArm:
                                               speed_pct=speed_pct, tcp_workspace_min_m=limits.workspace_min_m,
                                               tcp_workspace_max_m=limits.workspace_max_m,
                                               max_tcp_speed_m_s=limits.max_linear_speed_m_s))
-            start = self._motion_snapshot()
-            self._require_same_start(preview, start)
-            controller_speed = _six(self._read("rm_get_joint_max_speed"), "控制器关节速度上限")
+            start = self.motion_snapshot()
+            self.require_same_start(preview, start)
+            controller_speed = _six(self._connection.read("rm_get_joint_max_speed"), "控制器关节速度上限")
             if np.any(controller_speed <= 0):
                 raise MotionSafetyError("控制器关节速度上限无效")
             nominal_speed = controller_speed * (speed_pct / 100)
@@ -417,7 +318,7 @@ class RealManArm:
             joint_speed = np.minimum(controller_speed, nominal_speed + np.minimum(.5, nominal_speed * .15))
             for index, target in enumerate(targets):
                 if index:
-                    start = self._motion_snapshot()
+                    start = self.motion_snapshot()
                     if np.max(abs(start.state.joint_deg - targets[index - 1])) > .05:
                         raise MotionSafetyError("上一关节段停点发生变化")
                 if (preview.collision_stage != start.collision_stage
@@ -445,7 +346,7 @@ class RealManArm:
             sent_at = monotonic()
             if record is not None:
                 record("traditional_arm_command", segment=index, target_joint_deg=target.tolist())
-            _check_status("rm_movej", self._client.rm_movej(target.tolist(), speed_pct, 0, 0, 0))
+            self._connection.command("rm_movej", target.tolist(), speed_pct, 0, 0, 0)
             if record is not None:
                 record("arm_ack", segment=index, latency_s=monotonic() - sent_at)
             while monotonic() < deadline:
@@ -463,7 +364,7 @@ class RealManArm:
                 progress = np.clip((travelled @ delta) / length_squared, 0., 1.)
                 if np.max(abs(travelled - progress * delta)) > .35:
                     raise MotionSafetyError("实测关节偏离已预检的插值路径超过 0.35°")
-                trajectory = self._trajectory()
+                trajectory = self.read_trajectory()
                 if trajectory not in (0, 1):  # 无规划、关节空间规划
                     raise MotionSafetyError("关节运动中检测到非预期轨迹")
                 if self._require_collision_protection() != start.collision_stage:
@@ -489,12 +390,12 @@ class RealManArm:
                         position_tolerance_m=0.001, report=None, target_rpy_rad=None):
         """低速 TCP 直线运动，默认保持当前姿态，也可指定 Grip_plus 目标腕姿。"""
         with self._lock:
-            self._require_motion_enabled()
+            self.require_motion_enabled()
             if not np.isfinite(position_tolerance_m) or not 0 < position_tolerance_m <= 0.001:
                 raise MotionSafetyError("TCP 到位容差必须在 (0, 1] mm")
             limits = self._limits
             target = limits.require_in_workspace(target_xyz_m, "目标 TCP")
-            preview = self._motion_snapshot()
+            preview = self.motion_snapshot()
             target_rotation = None if target_rpy_rad is None else euler_matrix(target_rpy_rad)
             if target_rotation is not None and (preflight is None or not np.allclose(
                     preview.controller_tool, limits.T_flange_tcp, atol=1e-6, rtol=0)):
@@ -515,8 +416,8 @@ class RealManArm:
                 preflight()
             if interlock is not None:
                 interlock()
-            start = self._motion_snapshot()
-            self._require_same_start(preview, start, position_tolerance_m=position_tolerance_m)
+            start = self.motion_snapshot()
+            self.require_same_start(preview, start, position_tolerance_m=position_tolerance_m)
             limits.require_speed(speed_pct, self.read_max_line_speed())
             distance = limits.require_segment(start.tcp, target)
             if distance <= position_tolerance_m and (target_rotation is None or np.allclose(
@@ -560,7 +461,7 @@ class RealManArm:
                     nearest = direction * np.clip(reach @ direction, 0., distance)
                     if np.linalg.norm(reach - nearest) > limits.max_path_error_m:
                         raise MotionSafetyError("实测 TCP 偏离已确认的直线段")
-                    trajectory = self._trajectory()
+                    trajectory = self.read_trajectory()
                     if trajectory not in (0, 2):  # 无规划、直线规划
                         raise MotionSafetyError("运动中检测到非预期轨迹")
                     self._require_collision_protection()
@@ -589,156 +490,17 @@ class RealManArm:
                 raise
 
 
-class RealManGripper:
-    """EG2-4C2 内置协议，复用机械臂连接、会话锁和人工确认。"""
-
-    def __init__(self, arm: RealManArm, *, limits=None):
-        self._arm = arm
-        self._limits = limits
-
-    def read_state(self):
-        with self._arm._lock:
-            began = monotonic()
-            raw = self._arm._read("rm_get_gripper_state")
-            ended = monotonic()
-        try:
-            online, enabled = raw["status"], raw["enable_state"]
-            if online not in (0, 1) or enabled not in (0, 1):
-                raise ValueError("status / enable_state")
-            # actpos 是原始开口量。毫米换算需要单独的实测开口标定。
-            return GripperState(bool(online), bool(enabled), int(raw["actpos"]),
-                                int(raw["current_force"]), int(raw["temperature"]),
-                                int(raw["mode"]), int(raw["error"]), (began + ended) / 2)
-        except (KeyError, ValueError, TypeError) as exc:
-            raise HardwareError("夹爪回包缺少有效状态字段") from exc
-
-    def _require_calibrated(self, *, opening_only=False):
-        if opening_only and isinstance(self._limits, GripperOpeningLimits):
-            return self._limits
-        if not isinstance(self._limits, GripperLimits):
-            raise MotionSafetyError("夹爪动作需要现场实测的 GripperLimits")
-        return self._limits
-
-    @staticmethod
-    def verify_ready(state):
-        """核对只读夹爪状态是否允许进入后续预检。"""
-        if not state.online or not state.enabled or state.error or state.mode not in range(1, 7):
-            raise MotionSafetyError(f"夹爪状态异常 · {state}")
-        return state
-
-    def _require_healthy(self):
-        return self.verify_ready(self.read_state())
-
-    def _at_open(self, state):
-        lo, hi = self._limits.open_feedback_raw
-        return state.mode == 1 and lo <= state.opening_raw <= hi
-
-    def _has_grip(self, state):
-        lo, hi = self._limits.held_feedback_raw
-        force_lo, force_hi = self._limits.held_force_g
-        return state.mode == 6 and lo <= state.opening_raw <= hi and force_lo <= state.force_g <= force_hi
-
-    def require_open(self):
-        """复核张满的原始位置值和厂商空闲状态。"""
-        self._require_calibrated(opening_only=True)
-        state = self._require_healthy()
-        if not self._at_open(state):
-            raise MotionSafetyError(f"夹爪未张满至已验收的状态 · {state}")
-        return state
-
-    def require_holding(self):
-        """力控停止、夹指开口和力反馈须同时匹配实物夹持。"""
-        self._require_calibrated()
-        state = self._require_healthy()
-        if not self._has_grip(state):
-            raise MotionSafetyError(f"夹爪回读未确认实物夹持 · {state}")
-        return state
-
-    def open_max(self, *, preflight=None):
-        with self._arm._lock:
-            self._arm._require_motion_enabled()
-            limits = self._require_calibrated(opening_only=True)
-            return self._act("open", "rm_set_gripper_release", (limits.open_speed_raw,), self._at_open,
-                             preflight)
-
-    def close_on_object(self, *, preflight=None):
-        with self._arm._lock:
-            self._arm._require_motion_enabled()
-            limits = self._require_calibrated()
-            # 单次力控闭合在力阈值处停止，后续抬升持续检查实际开口和力回读。
-            return self._act("close", "rm_set_gripper_pick", (limits.close_speed_raw, limits.close_force_raw),
-                             self._has_grip, preflight)
-
-    def _send_position(self, position_raw):
-        """已通过回合确认与净距限幅的位置目标，等待 SDK 设置回执。"""
-        with self._arm._lock:
-            self._arm._require_motion_enabled()
-            self._require_calibrated()
-            if type(position_raw) is not int or not 1 <= position_raw <= 1000:
-                raise MotionSafetyError("夹爪位置指令必须为 1–1000 的实测位置量")
-            _check_status("rm_set_gripper_position", self._arm._client.rm_set_gripper_position(position_raw, False, 1))
-
-    def _send_force_pick(self, *, continuous=False):
-        """按现场限制执行力控夹取，调用方负责运动确认和回读。"""
-        with self._arm._lock:
-            self._arm._require_motion_enabled()
-            limits = self._require_calibrated()
-            command = 'rm_set_gripper_pick_on' if continuous else 'rm_set_gripper_pick'
-            _check_status(command, getattr(self._arm._client, command)(
-                limits.close_speed_raw, limits.close_force_raw, False, 1))
-
-    def prepare_position(self, position_raw, *, reached):
-        """人工确认后，将停稳的空爪设到单个已标定的 SDK 位置。"""
-        with self._arm._lock:
-            self._arm._require_motion_enabled()
-            self._require_calibrated()
-            return self._act("prepare_jaw", "rm_set_gripper_position", (position_raw,), reached, None)
-
-    def _act(self, action, sdk_command, command_args, reached, preflight):
-        arm, limits = self._arm, self._limits
-        preview = arm._motion_snapshot()
-        jaw = self._require_healthy()
-        if action in ("open", "prepare_jaw") and reached(jaw):
-            return jaw
-        if jaw.mode in (4, 5) or (action == "close" and not self._at_open(jaw)):
-            raise MotionSafetyError("夹爪必须静止，夹取前须确认已张满")
-        details = {"tcp_m": preview.tcp.tolist(), "opening_raw": jaw.opening_raw,
-                   "sdk_command": {"name": sdk_command, "args": [*command_args, False, 1]}}
-        details["target_position_raw" if action == "prepare_jaw" else "speed_raw"] = command_args[0]
-        if action == "close":
-            details["force_command_raw"] = command_args[1]
-        arm._confirm_motion(action, details)
-        if preflight is not None:
-            preflight()
-        start = arm._motion_snapshot()
-        arm._require_same_start(preview, start)
-        fresh = self._require_healthy()
-        if fresh.mode != jaw.mode or fresh.opening_raw != jaw.opening_raw:
-            raise MotionSafetyError("人工确认期间夹爪状态变化")
-        deadline = monotonic() + limits.completion_timeout_s
-        try:
-            # False/1 等待设置回执，不以该回执判定动作结束。1001 一类读回值从不作为参数发送。
-            if action == "prepare_jaw":
-                self._send_position(command_args[0])
-            elif action == "close":
-                self._send_force_pick()
-            else:
-                _check_status(sdk_command, getattr(arm._client, sdk_command)(*command_args, False, 1))
-            good_reads = 0
-            while monotonic() < deadline:
-                state = self._require_healthy()
-                actual = arm.read_state()
-                if (any(actual.error_codes) or np.max(np.abs(actual.joint_deg - start.state.joint_deg)) > 0.05
-                        or arm._trajectory() != 0):
-                    raise MotionSafetyError("夹爪动作期间机械臂出现运动或报错")
-                good_reads = good_reads + 1 if reached(state) else 0
-                if good_reads >= 2 and monotonic() < deadline:
-                    return state
-                if action == "close" and (state.mode == 2 or (state.mode == 6 and not reached(state))):
-                    raise MotionSafetyError(f"闭合结束时未确认实物夹持 · {state}")
-                sleep(max(0., min(0.03, deadline - monotonic())))
-            raise HardwareTimeout("夹爪动作超时")
-        except BaseException as exc:
-            arm._faulted = True
-            # 内置协议没有独立的夹爪停止指令。保持故障锁定，现场人员处理夹爪状态。
-            raise MotionSafetyError(f"夹爪动作中止且本会话已锁定，请用现场停止装置并核查夹爪 · {exc or type(exc).__name__}") from exc
+def require_grip_plus(arm):
+    """核对闭环请求使用实际 Base 工作系和已测 Grip_plus 工具系。"""
+    frames = arm.read_frames()
+    # 分段动作允许 Arm_Tip；策略固定观测和反馈契约要求实际 Grip_plus。
+    expected = {"work": ("Base", [0.] * 6),
+                "tool": (REALMAN_TABLETOP.tcp_name, [0., 0., REALMAN_TABLETOP.flange_tcp_m, 0., 0., 0.])}
+    for key, (name, pose) in expected.items():
+        frame = frames.get(key, {})
+        if not isinstance(frame, dict):
+            raise HardwareError("控制器活动坐标系回包无效")
+        value = np.asarray(frame.get("pose"), dtype=float)
+        if frame.get("name") != name or value.shape != (6,) or not np.allclose(value, pose, atol=1e-6, rtol=0):
+            raise HardwareError("笛卡尔闭环预检需要控制器 Base 工作系和实测 Grip_plus 工具系")
+    return frames

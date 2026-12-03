@@ -1,6 +1,6 @@
 """提供模型参数和优化器指纹、Reach 来源摘要，并转发历史文件操作入口。"""
 import hashlib
-from ...paths import PROJECT_ROOT
+from ...paths import PROJECT_ROOT, TABLETOP_CARTESIAN_SCENE
 from ...utils.artifacts import append_json, empty_directory, file_hashes, runtime_versions, write_json
 
 
@@ -14,7 +14,7 @@ def asset_hashes():
     files = [p for p in (PROJECT_ROOT/'assets/robots/rml63').rglob('*') if p.is_file()]
     files += [PROJECT_ROOT/'src/realman_rl_simtoreal'/name for name in
               ('envs/reach/reach_env.py', 'envs/reach/sequence_reach_env.py', 'envs/factory.py',
-               'simulation/motion/kinematics.py', 'simulation/physics/joint_control.py', 'simulation/physics/model.py')]
+               'control/kinematics.py', 'simulation/physics/joint_control.py', 'simulation/physics/model.py')]
     return file_hashes(files, root=PROJECT_ROOT)
 
 
@@ -52,3 +52,18 @@ def optimizer_state_hash(model):
             digest.update(repr(value).encode())
     update(model.policy.optimizer.state_dict())
     return digest.hexdigest()
+
+
+def cartesian_model_hashes(model):
+    result={key:hashlib.sha256() for key in ('actor_mean','critic','all')}
+    for name,tensor in model.policy.state_dict().items():
+        blob=name.encode()+tensor.detach().cpu().contiguous().numpy().tobytes()
+        result['all'].update(blob)
+        if name.startswith(('mlp_extractor.policy_net.','action_net.')):result['actor_mean'].update(blob)
+        if name.startswith(('mlp_extractor.value_net.','value_net.')):result['critic'].update(blob)
+    return {k:v.hexdigest() for k,v in result.items()}
+
+
+def cartesian_provenance(root=PROJECT_ROOT, scene=TABLETOP_CARTESIAN_SCENE):
+    files = list((root/'src/realman_rl_simtoreal').rglob('*.py')) + [scene]
+    return file_hashes(sorted(files), root=root)

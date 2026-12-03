@@ -10,15 +10,15 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from realman_rl_simtoreal.deployment.calibration import (
+from realman_rl_simtoreal.perception.calibration import (
     CalibrationError, EXAMPLE_CALIBRATION, load_calibration,
 )
-from realman_rl_simtoreal.deployment.vision import RealCubeLocalizer
+from realman_rl_simtoreal.perception.localization import RealCubeLocalizer
 from realman_rl_simtoreal.hardware import HardwareError
-from realman_rl_simtoreal.hardware.realman import ArmState
+from realman_rl_simtoreal.robot.state import ArmState
 from realman_rl_simtoreal.hardware.realsense import FrameTiming, RgbdSample
 from realman_rl_simtoreal.paths import PROJECT_ROOT
-from realman_rl_simtoreal.utils.geometry import euler_matrix, inverse, transform
+from realman_rl_simtoreal.robot.geometry import euler_matrix, inverse, transform
 
 
 def box_sample(center, edge_m, camera_to_base):
@@ -64,7 +64,7 @@ class CalibrationVisionTests(unittest.TestCase):
         self.before = ArmState(np.zeros(6), np.zeros(6), self.base_flange, (0,), 10.0, 10.005)
         self.after = replace(self.before, request_start_s=10.050, request_end_s=10.055)
         self.arm.read_state.side_effect = (self.before, self.after)
-        clock = patch("realman_rl_simtoreal.deployment.vision.monotonic", return_value=10.10)
+        clock = patch("realman_rl_simtoreal.perception.localization.monotonic", return_value=10.10)
         clock.start()
         self.addCleanup(clock.stop)
 

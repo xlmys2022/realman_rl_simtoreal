@@ -17,7 +17,7 @@ def experiment_metadata():
     sources=[PROJECT_ROOT/'src/realman_rl_simtoreal'/p for p in (
         'envs/grasp/grasp_lift_env.py','tasks/grasp/lift.py','evaluation/grasp_lift.py','utils/artifacts.py','evaluation/metrics.py',
         'simulation/motion/staged_grasp_controller.py','simulation/devices/mujoco_gripper.py','simulation/physics/grasp_contact.py',
-        'simulation/physics/joint_control.py','simulation/motion/kinematics.py','simulation/physics/model.py')]
+        'simulation/physics/joint_control.py','control/kinematics.py','simulation/physics/model.py')]
     return dict(assets=file_hashes(sorted(assets),root=PROJECT_ROOT),
                 sources=file_hashes(sorted(sources),root=PROJECT_ROOT),
                 runtime=dependency_versions(('mujoco','numpy','gymnasium')),

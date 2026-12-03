@@ -1,13 +1,42 @@
 """加载现场验收的传统抓取参数。仿真场景参数仅用于离线运动学预检。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from math import isfinite
 from pathlib import Path
 
-from ..hardware.safety import GripperLimits, GripperOpeningLimits, MotionLimits
+import numpy as np
+
+from ..hardware.safety import GripperLimits, GripperOpeningLimits, MotionLimits, MotionSafetyError
+from ..paths import CONFIGS
 
 GRASP_STAGES = ("open", "align", "pregrasp", "descend", "close", "lift")
+DEFAULT_PROFILE = CONFIGS / "realman/deployment.json"
+MAX_APPROVED_PLANAR_RADIUS_M = .020
+
+
+@dataclass(frozen=True)
+class DeploymentProfile:
+    """同一工位的外参、夹距和两段现场限值。文件路径相对于清单。"""
+
+    calibration: Path
+    gripper_calibration: Path
+    observation_site: Path
+    grasp_site: Path
+    planar_radius_m: float | None
+
+
+def read_deployment_profile(path=DEFAULT_PROFILE):
+    path = Path(path).expanduser().resolve()
+    data = read_site(path)
+    fields = ('calibration', 'gripper_calibration', 'observation_site', 'grasp_site')
+    for name in fields:
+        if not isinstance(data.get(name), str) or not data[name].strip():
+            raise ValueError(f'{path} 需要 {name} 文件路径')
+    radius = data.get('planar_radius_m')
+    if radius is not None and (type(radius) not in (int, float) or not .00015 < radius <= MAX_APPROVED_PLANAR_RADIUS_M):
+        raise ValueError(f'{path} 的平面验收半径须大于安全边距且不超过 20 mm')
+    return DeploymentProfile(*(path.parent / data[name] for name in fields), planar_radius_m=radius)
 
 
 @dataclass(frozen=True)
@@ -115,3 +144,23 @@ def grasp_site(data, calibration, *, until="lift"):
             and geometry.speed_pct <= motion.max_speed_pct):
         raise ValueError("夹持高度、现场工作空间 Z 下界或抓取限速不一致")
     return GraspSite(motion, gripper, geometry)
+
+
+def combined_ppo_site(site, observation_site):
+    """提供臂接口所需的外包范围。执行仍逐段检查两个原始范围。"""
+    low, high = site.motion, observation_site.motion
+    if not np.isclose(site.geometry.table_z_base_m, observation_site.geometry.table_z_base_m, atol=.001, rtol=0):
+        raise MotionSafetyError('观察与夹持配置须使用同一现场桌面基准')
+    lower = np.minimum(low.workspace_min_m, high.workspace_min_m)
+    upper = np.maximum(low.workspace_max_m, high.workspace_max_m)
+    common_low = np.maximum(low.workspace_min_m, high.workspace_min_m)
+    common_high = np.minimum(low.workspace_max_m, high.workspace_max_m)
+    if np.any(common_low >= common_high):
+        raise MotionSafetyError('观察与夹持工作空间需要有共同范围')
+    motion = replace(low, workspace_min_m=lower, workspace_max_m=upper,
+                     max_speed_pct=min(low.max_speed_pct, high.max_speed_pct),
+                     max_linear_speed_m_s=min(low.max_linear_speed_m_s, high.max_linear_speed_m_s),
+                     max_step_m=min(low.max_step_m, high.max_step_m),
+                     completion_timeout_s=min(low.completion_timeout_s, high.completion_timeout_s),
+                     max_path_error_m=min(low.max_path_error_m, high.max_path_error_m))
+    return replace(site, motion=motion)

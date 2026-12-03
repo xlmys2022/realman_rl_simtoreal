@@ -9,17 +9,18 @@ import numpy as np
 
 os.environ.setdefault('MUJOCO_GL', 'egl')
 
-from realman_rl_simtoreal.deployment.calibration import load_calibration
-from realman_rl_simtoreal.deployment.policy_io import RealVisualPolicyIO
+from realman_rl_simtoreal.perception.calibration import load_calibration
+from realman_rl_simtoreal.deployment.policies import RealVisualPolicyIO
 from realman_rl_simtoreal.envs.factory import make_tabletop_cartesian_env
 from realman_rl_simtoreal.evaluation.tabletop_cartesian import evaluate
-from realman_rl_simtoreal.hardware.realman_config import REALMAN_TABLETOP
-from realman_rl_simtoreal.simulation.devices.mujoco_gripper import MAX_WIDTH
-from realman_rl_simtoreal.simulation.physics.grasp_metrics import CONTACT_MEASUREMENT
-from realman_rl_simtoreal.simulation.runtime.observation_presets import startup_contract
+from realman_rl_simtoreal.robot.realman_config import REALMAN_TABLETOP
+from realman_rl_simtoreal.robot.gripper import MAX_WIDTH
+from realman_rl_simtoreal.robot.gripper import CONTACT_MEASUREMENT
+from realman_rl_simtoreal.robot.observation_poses import startup_contract
 from realman_rl_simtoreal.tasks.grasp.tabletop_cartesian import CartesianTabletopConfig
+from realman_rl_simtoreal.robot.state import CartesianFeedback
 from realman_rl_simtoreal.tasks.grasp.tabletop_policy_io import (
-    JAW_WIDTH_SCALE_M, VisualPolicyObserver, VisualPolicyProprioception, action_contract,
+    JAW_WIDTH_SCALE_M, VisualPolicyObserver, action_contract,
     decode_cartesian_action, vision_contract,
 )
 
@@ -32,7 +33,7 @@ class TestPolicyAction(unittest.TestCase):
         observer = VisualPolicyObserver(cfg)
         center = np.array([.33, -.01, -.03])
         tcp = center + [0., 0., .003]
-        sample = VisualPolicyProprioception(0., tcp, np.zeros(3), .06, 0., .06, tcp, 1.)
+        sample = CartesianFeedback(0., tcp, np.zeros(3), .06, 0., .06, tcp, 1.)
         visual = dict(position_m=center, velocity_m_s=np.zeros(3), normal=np.array([0., 0., 1.]),
                       confidence=1., visible=True, age=0., expired=False)
         with self.assertRaisesRegex(ValueError, 'fresh'):
@@ -64,7 +65,7 @@ class TestPolicyAction(unittest.TestCase):
         observer = VisualPolicyObserver(cfg)
         center = np.array([.33, -.02, -.03])
         tcp = center + [0., 0., .003]
-        sample = VisualPolicyProprioception(0., tcp, np.zeros(3), .0191, 0., .0201, tcp, 1., grip_contact=False)
+        sample = CartesianFeedback(0., tcp, np.zeros(3), .0191, 0., .0201, tcp, 1., grip_contact=False)
         visual = dict(position_m=center, velocity_m_s=np.zeros(3), normal=np.array([0., 0., 1.]),
                       confidence=.95, visible=True, age=0., expired=False)
         observer.observe(sample, visual)
@@ -89,7 +90,7 @@ class TestPolicyAction(unittest.TestCase):
         self.addCleanup(env.close)
         self.assertEqual(type(env.tracker.detector), type(interface.tracker.detector))
         self.assertTrue(interface.tracker.detector.compensate_tilt and env.tracker.detector.compensate_tilt)
-        sample = VisualPolicyProprioception(0., np.zeros(3), np.zeros(3), .06, 0., .06, np.zeros(3), 1.)
+        sample = CartesianFeedback(0., np.zeros(3), np.zeros(3), .06, 0., .06, np.zeros(3), 1.)
         visual = dict(position_m=np.array([.33, 0., -.03]), velocity_m_s=np.zeros(3),
                       normal=np.array([0., 0., 1.]), confidence=1., visible=True, age=0.)
         observation = interface.observer.observe(sample, visual)
@@ -164,7 +165,7 @@ class TestPolicySources(unittest.TestCase):
         env = self.env if env is None else env
         position, rotation = env.camera.base_pose()
         gripper = env.robot.get_gripper_state()
-        return VisualPolicyProprioception(env.robot.data.time, rotation.T @ (env.robot.tcp_pose()[0]-position),
+        return CartesianFeedback(env.robot.data.time, rotation.T @ (env.robot.tcp_pose()[0]-position),
             rotation.T @ env.robot.tcp_velocity(), gripper['width_m'], gripper['velocity_m_s'], env._jaw_reference,
             rotation.T @ (env.controller.reference-position), env.controller.last_fraction)
 

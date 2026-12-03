@@ -234,7 +234,7 @@ class ProgressRewardTests(unittest.TestCase):
             self.assertEqual(set(new['reward_progress_parameters']),set(REACH_PROGRESS_V1_DEFAULTS))
 
     def test_diagnostic_cli_is_independent_and_does_not_train(self):
-        p=subprocess.run([sys.executable,'-I',str(PROJECT_ROOT/'scripts/diagnostics/diagnose_reach_rewards.py'),'--help'],
+        p=subprocess.run([sys.executable,'-I',str(PROJECT_ROOT/'experiments/legacy/diagnose_reach_rewards.py'),'--help'],
                          cwd='/tmp',capture_output=True,text=True,timeout=30)
         self.assertEqual(p.returncode,0,p.stderr);self.assertIn('--compare-from',p.stdout)
 

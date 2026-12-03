@@ -8,9 +8,9 @@ import xml.etree.ElementTree as ET
 import mujoco
 import numpy as np
 
-from realman_rl_simtoreal.hardware.realman_config import REALMAN_HARDWARE
+from realman_rl_simtoreal.robot.realman_config import REALMAN_HARDWARE
 from realman_rl_simtoreal.paths import DEFAULT_URDF, ROBOT_ASSETS as ASSETS, ROBOT_MODEL, UPSTREAM_URDF
-from realman_rl_simtoreal.utils.geometry import modified_dh_transform
+from realman_rl_simtoreal.robot.geometry import modified_dh_transform
 
 KP = (500, 1000, 800, 200, 120, 80)  # 仿真位置增益，N·m/rad。
 KV = (50, 90, 70, 15, 10, 5)        # 仿真速度增益，N·m·s/rad。

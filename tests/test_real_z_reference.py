@@ -10,13 +10,13 @@ from unittest.mock import MagicMock, Mock, patch
 import cv2
 import numpy as np
 
-from realman_rl_simtoreal.deployment.calibration import DEFAULT_CALIBRATION, load_calibration
-from realman_rl_simtoreal.deployment.hand_eye_audit import closure_metrics, resized_intrinsics
-from realman_rl_simtoreal.deployment.z_reference import BoardReference, fit_base_leveling, measure_board
-from realman_rl_simtoreal.hardware.realman import ArmState, GripperState
+from realman_rl_simtoreal.perception.calibration import DEFAULT_CALIBRATION, load_calibration
+from realman_rl_simtoreal.perception.hand_eye_audit import closure_metrics, resized_intrinsics
+from realman_rl_simtoreal.perception.z_reference import BoardReference, fit_base_leveling, measure_board
+from realman_rl_simtoreal.robot.state import ArmState, GripperState
 from realman_rl_simtoreal.paths import PROJECT_ROOT
 from realman_rl_simtoreal.perception.rgbd import RgbdFrame
-from realman_rl_simtoreal.utils.geometry import euler_matrix, inverse, transform
+from realman_rl_simtoreal.robot.geometry import euler_matrix, inverse, transform
 
 
 def render_board(board, intrinsics, z_color_m):
@@ -104,7 +104,7 @@ class RealZReferenceTests(unittest.TestCase):
     def test_batch_reports_bad_frames_and_requires_stationary_provenance(self):
         audit = run_path(str(PROJECT_ROOT / "scripts/diagnostics/audit_realman_vision.py"))
         analyze = audit["analyze_board_capture"]
-        calibration = load_calibration(DEFAULT_CALIBRATION.with_name("calibration.20261126.json"))
+        calibration = load_calibration(PROJECT_ROOT / "experiments/realman/configs/calibration.20261126.json")
         flange = self.optical @ inverse(calibration.camera_to_base(np.eye(4)))
         flanges = np.repeat(flange[None], 4, axis=0)
         depths = np.repeat(self.depth[None], 4, axis=0)

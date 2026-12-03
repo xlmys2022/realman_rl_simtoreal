@@ -17,9 +17,9 @@ _spec = importlib.util.spec_from_file_location("_test_compare_fk", ROOT / "scrip
 comparison = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(comparison)
 from realman_rl_simtoreal.simulation.physics import joint_control as control, model as model_api
-from realman_rl_simtoreal.simulation.motion.kinematics import Kinematics
+from realman_rl_simtoreal.control.kinematics import Kinematics
 from realman_rl_simtoreal.vendor import realman_fk as adapter
-from realman_rl_simtoreal.hardware.realman_config import REALMAN_HARDWARE
+from realman_rl_simtoreal.robot.realman_config import REALMAN_HARDWARE
 
 
 class FKComparisonMathTests(unittest.TestCase):

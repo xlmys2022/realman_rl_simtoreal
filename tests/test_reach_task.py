@@ -19,7 +19,7 @@ from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
 from realman_rl_simtoreal.paths import PROJECT_ROOT
 from realman_rl_simtoreal.simulation.physics.joint_control import validate_target
 from realman_rl_simtoreal.simulation.motion.traditional_ee_control import check_motion
-from realman_rl_simtoreal.simulation.motion.kinematics import IKResult, rotation_vector
+from realman_rl_simtoreal.control.kinematics import IKResult, rotation_vector
 
 _spec = util.spec_from_file_location('_test_reach_baselines', PROJECT_ROOT/'scripts/evaluate/evaluate_reach_baselines.py')
 baselines = util.module_from_spec(_spec)

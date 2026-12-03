@@ -1,17 +1,12 @@
 """固定俯视位姿的传统定位、直线接近、力控夹持和垂直抬升。"""
 
 from dataclasses import asdict, dataclass
-from math import ceil
 
 import numpy as np
 
 from ..hardware import HardwareError
 from ..hardware.safety import GripperLimits, MotionSafetyError
-from ..paths import TABLETOP_CARTESIAN_REALMAN_SCENE
-from ..simulation.motion.cartesian_controller import rotation_matrix
-from ..simulation.motion.kinematics import rotation_vector
-from ..simulation.motion.tool_kinematics import ToolKinematics
-from ..simulation.physics.model import load_model
+from ..hardware.workcell import check_tcp_path
 
 from .grasp_config import GRASP_STAGES
 
@@ -121,57 +116,6 @@ def plan_grasp(estimate, site, edge_m, *, until="lift", start_after=None):
         site.motion.require_segment(previous, point)
         previous = point
     return GraspPlan(start.copy(), estimate.center_m.copy(), waypoints, z_error)
-
-
-def check_tcp_path(state, motion, points, *, joint_bounds_deg=None, target_rotation=None, scene=None):
-    """复用已验证的 TCP 运动学，沿拟执行直线检查逆解和关节分支。"""
-    if scene is None:
-        model, _, _ = load_model(TABLETOP_CARTESIAN_REALMAN_SCENE)
-        kin = ToolKinematics(model, tcp_site="grasp_site")
-        base = model.body("base_link").pos.copy()
-    else:
-        kin, base = scene.kinematics, scene.base_position
-    q = np.deg2rad(state.joint_deg)
-    lower, upper = kin.limits.T
-    if joint_bounds_deg is not None:
-        physical_low, physical_high = np.deg2rad(joint_bounds_deg)
-        lower, upper = np.maximum(lower, physical_low), np.minimum(upper, physical_high)
-    if np.any(q < lower) or np.any(q > upper):
-        raise MotionSafetyError("实际起点关节角超出预检关节范围")
-    tcp = state.T_base_flange @ motion.T_flange_tcp
-    orientation = tcp[:3, :3]
-    p, r = kin.fk(q)
-    if (np.linalg.norm(p - base - tcp[:3, 3]) > 0.001
-            or not np.allclose(r, orientation, atol=0.003, rtol=0)):
-        raise MotionSafetyError("部署 TCP 与用于路径预检的模型不一致")
-    if scene is not None:
-        safe, reason = scene.reference_is_safe(q, held=False)
-        if not safe:
-            raise MotionSafetyError(f"实际起点触发工位几何保护 · {reason}")
-    previous = tcp[:3, 3]
-    for point in points:
-        target = np.asarray(point, dtype=float)
-        distance = motion.require_segment(previous, target)
-        segments = max(1, ceil(distance / (.0025 if scene is not None else .005)))
-        if target_rotation is not None:
-            turn = rotation_vector(target_rotation, orientation)
-            segments = max(segments, ceil(np.linalg.norm(turn) / np.deg2rad(.5)))
-        for fraction in np.linspace(0., 1., segments + 1)[1:]:
-            probe = previous + fraction * (target - previous)
-            wrist = orientation if target_rotation is None else rotation_matrix(fraction * turn) @ orientation
-            result = kin.solve_ik(probe + base, q, wrist)
-            if not result.success or np.max(abs(result.q - q)) > np.deg2rad(10.):
-                raise MotionSafetyError(f"直线路径逆解失败或切换关节分支 · {probe.tolist()} · {result.reason}")
-            if np.any(result.q < lower) or np.any(result.q > upper):
-                raise MotionSafetyError(f"直线路径逆解超出控制器关节限位 · {probe.tolist()}")
-            if scene is not None:
-                safe, reason = scene.reference_is_safe(result.q, held=False)
-                if not safe:
-                    raise MotionSafetyError(f"直线路径触发工位几何保护 · {probe.tolist()} · {reason}")
-            q = result.q
-        previous = target
-        if target_rotation is not None:
-            orientation = target_rotation
 
 
 def execute_grasp(plan, site, edge_m, arm, gripper, observe, *, until, report, start_after=None, observe_lift=None):

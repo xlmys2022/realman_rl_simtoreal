@@ -10,7 +10,7 @@ import numpy as np
 from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
 from realman_rl_simtoreal.evaluation import baselines, grasp_lift, metrics, reach
 from realman_rl_simtoreal.paths import PROJECT_ROOT
-from realman_rl_simtoreal.rl.common.observation import ReachTransform
+from realman_rl_simtoreal.tasks.reach.observation import ReachTransform
 from realman_rl_simtoreal.tasks.grasp.lift import GRASP_LIFT_CONFIG
 from realman_rl_simtoreal.utils.metrics import MotionStats
 

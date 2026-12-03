@@ -17,7 +17,7 @@ import numpy as np
 from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
 from realman_rl_simtoreal.paths import PROJECT_ROOT
 from realman_rl_simtoreal.simulation.physics import joint_control as control
-from realman_rl_simtoreal.simulation.motion.kinematics import IKResult
+from realman_rl_simtoreal.control.kinematics import IKResult
 
 
 class ReachEnvTests(unittest.TestCase):

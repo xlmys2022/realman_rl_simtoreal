@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "realman_rl_simtoreal"
 version = "0.1.0"
-description = "MuJoCo simulation and offline kinematics experiments for RML63"
+description = "RML63 visual PPO grasping in MuJoCo and staged RealMan deployment"
 readme = "README.md"
 requires-python = ">=3.11"
 dynamic = ["dependencies", "optional-dependencies"]

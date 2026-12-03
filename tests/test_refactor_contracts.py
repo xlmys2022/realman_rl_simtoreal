@@ -99,19 +99,21 @@ class ArtifactContracts(unittest.TestCase):
         from realman_rl_simtoreal.rl import ppo_cartesian as rl
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);names=['src/realman_rl_simtoreal/__init__.py','assets/scene.xml','assets/mesh.bin',
-                'scripts/demo.py','pyproject.toml','requirements.txt','requirements-rl.txt','requirements-vision.txt']
+                'scripts/demo.py','pyproject.toml','requirements.txt','requirements-rl.txt','requirements-vision.txt',
+                'configs/realman/deployment.json','experiments/realman/configs/calibration.local.json']
             for name in names:
                 path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
             (root/'excluded.txt').write_text('outside provenance scope')
             with patch.object(rl,'ROOT',root),patch.object(rl,'DEFAULT_SCENE',root/'assets/scene.xml'):
                 rl.capture_sources(root)
-                self.assertEqual(list(rl.provenance()),['assets/scene.xml','src/realman_rl_simtoreal/__init__.py'])
+                self.assertEqual(list(rl.cartesian_provenance(root, root/'assets/scene.xml')),['assets/scene.xml','src/realman_rl_simtoreal/__init__.py'])
             with zipfile.ZipFile(root/'source_snapshot.zip') as stored:
                 self.assertEqual(stored.namelist(),sorted(names))
                 self.assertEqual(stored.read('scripts/demo.py').decode(),'scripts/demo.py')
 
     def test_legacy_helper_imports_share_one_implementation(self):
-        from realman_rl_simtoreal.rl import ppo,ppo_grasp,ppo_cartesian as cartesian
+        from experiments.legacy import grasp_lift_ppo as ppo_grasp
+        from realman_rl_simtoreal.rl import ppo,ppo_cartesian as cartesian
         from realman_rl_simtoreal.rl.common import artifacts as model_artifacts
         self.assertIs(ppo.parameter_hashes,ppo_grasp.parameter_hashes)
         self.assertIs(ppo.optimizer_steps,ppo_grasp.optimizer_steps)
@@ -141,6 +143,9 @@ class FrozenPolicyAndTaskContracts(unittest.TestCase):
             with self.subTest(method=key):
                 package = ROOT/'src/realman_rl_simtoreal'
                 source = PHYSICS_SOURCE_PATHS[str((ROOT/relative).relative_to(package))]
+                if (klass, name) in (('TabletopRuntime','reference_is_safe'), ('TabletopRuntime','path_is_safe')):
+                    source = 'simulation/physics/tabletop_model.py'
+                    klass = 'TabletopModel'
                 tree = ast.parse((package/source).read_text())
                 cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name==klass)
                 node=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name==name)
@@ -150,12 +155,40 @@ class FrozenPolicyAndTaskContracts(unittest.TestCase):
                     self.assertIsInstance(startup_import, ast.ImportFrom)
                     self.assertEqual((startup_import.level,startup_import.module),(1,'observation_startup'))
                     startup_import.module = 'observation_pose'
+                if (klass, name) == ('TabletopModel', 'reference_is_safe'):
+                    # Reassemble the frozen collision routine with the sim-only default.
+                    node.body.pop(0)
+                    node.args.kw_defaults[0] = ast.Constant(None)
+                    body_index = next(i for i, statement in enumerate(node.body) if isinstance(statement, ast.For))
+                    wrapper = ast.parse((package/'simulation/runtime/tabletop.py').read_text()).body[-1]
+                    fn = next(method for method in wrapper.body if getattr(method, 'name', None) == name)
+                    node.body.insert(body_index, fn.body[0])
+                if (klass, name) == ('TabletopCartesianEnv', '_hold_tick'):
+                    # Compare the actual task predicate and environment state updates together.
+                    task = ast.parse((package/'tasks/grasp/tabletop_cartesian.py').read_text()).body[-1]
+                    self.assertEqual(task.name, 'stable_lift_contact')
+
+                    class FormerEnvFields(ast.NodeTransformer):
+                        def visit_Name(self, field):
+                            if field.id in ('config', 'goal'):
+                                return ast.Attribute(value=ast.Name(id='self', ctx=ast.Load()),
+                                                     attr=field.id, ctx=field.ctx)
+                            return field
+
+                    rule = FormerEnvFields().visit(task).body[1:]
+                    call_index = next(i for i, statement in enumerate(node.body)
+                                      if isinstance(statement, ast.Assign) and isinstance(statement.value, ast.Call)
+                                      and getattr(statement.value.func, 'id', None) == 'stable_lift_contact')
+                    original_setter = node.body[call_index]
+                    original_setter.value = rule[-1].value
+                    node.body[call_index:call_index] = rule[:-1]
                 self.assertEqual(hashlib.sha256(ast.dump(node,include_attributes=False).encode()).hexdigest(),expected)
 
     def test_reward_values_and_components_equal_pre_refactor_cases(self):
-        from realman_rl_simtoreal.rl import ppo_grasp,ppo_tabletop
+        from experiments.legacy import tabletop_joint_task as tabletop_pick
+        from realman_rl_simtoreal.tasks.grasp import lift as grasp_lift
         for index,row in enumerate(FIXTURE['reward_cases']):
-            module=ppo_grasp if row['task']=='grasp_lift' else ppo_tabletop
+            module=grasp_lift if row['task']=='grasp_lift' else tabletop_pick
             with self.subTest(task=row['task'],case=index):
                 context=FIXTURE['reward_contexts'][row['context']]
                 kwargs=dict(row['kwargs'])
@@ -214,10 +247,10 @@ class ExistingCheckpointContracts(unittest.TestCase):
         import torch
         from stable_baselines3 import SAC
         from realman_rl_simtoreal.rl.ppo import load_ppo
-        from realman_rl_simtoreal.rl.ppo_grasp import load_checkpoint as load_grasp
-        from realman_rl_simtoreal.rl.ppo_tabletop import load_checkpoint as load_joint
+        from experiments.legacy.grasp_lift_ppo import load_checkpoint as load_grasp
+        from experiments.legacy.tabletop_joint_ppo import load_checkpoint as load_joint
         from realman_rl_simtoreal.rl.ppo_cartesian import load as load_cartesian
-        from realman_rl_simtoreal.imitation.bc import load_policy
+        from experiments.legacy.bc import load_policy
         old_threads=torch.get_num_threads();torch.set_num_threads(1)
         try:
             for name,expected in FIXTURE['checkpoint_cases'].items():
@@ -252,7 +285,11 @@ class ExistingCheckpointContracts(unittest.TestCase):
                         self.assertEqual(optimizer_digest(),optimizer);self.assertEqual(counters,(model.num_timesteps,model._n_updates))
                     self.assertEqual(model_state_digest(network.state_dict()),before)
                     self.assertEqual(before,expected['weights']);self.assertEqual(optimizer,expected['optimizer'])
-                    self.assertEqual(type(network).__module__+'.'+type(network).__name__,expected['policy_class'])
+                    class_path = expected['policy_class']
+                    if name == 'bc':
+                        # BC 保存 state_dict，可移动类。SB3 自定义类仍用原序列化路径。
+                        class_path = 'experiments.legacy.bc.' + class_path.rsplit('.', 1)[-1]
+                    self.assertEqual(type(network).__module__+'.'+type(network).__name__,class_path)
                     np.testing.assert_array_equal(action,expected['action']);np.testing.assert_array_equal(raw,expected['raw_action'])
         finally:torch.set_num_threads(old_threads)
 
@@ -289,9 +326,10 @@ class VisualCompositionContracts(unittest.TestCase):
 
 
 class TaskOwnershipContracts(unittest.TestCase):
-    def test_historical_rl_reward_imports_forward_to_task_definitions(self):
-        from realman_rl_simtoreal.rl import ppo_grasp,ppo_tabletop
-        from realman_rl_simtoreal.tasks.grasp import lift as grasp_lift, tabletop_joint as tabletop_pick
+    def test_archived_training_uses_task_reward_definitions(self):
+        from experiments.legacy import grasp_lift_ppo as ppo_grasp, tabletop_joint_ppo as ppo_tabletop
+        from experiments.legacy import tabletop_joint_task as tabletop_pick
+        from realman_rl_simtoreal.tasks.grasp import lift as grasp_lift
         for rl,task,names in [(ppo_grasp,grasp_lift,('REWARD','CURRICULUM','goal_alignment','aperture_score','potential','shaped_reward')),
                               (ppo_tabletop,tabletop_pick,('REWARD','CURRICULUM','features','potential','shaped_reward'))]:
             for name in names:self.assertIs(getattr(rl,name),getattr(task,name))

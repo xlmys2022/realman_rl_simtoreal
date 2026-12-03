@@ -15,7 +15,8 @@ import mujoco
 import numpy as np
 
 from realman_rl_simtoreal.paths import GRIPPER_SCENE
-from realman_rl_simtoreal.simulation.devices.mujoco_gripper import Gripper, MAX_WIDTH, angle_to_width
+from realman_rl_simtoreal.simulation.devices.mujoco_gripper import Gripper
+from realman_rl_simtoreal.robot.gripper import MAX_WIDTH, angle_to_width
 from realman_rl_simtoreal.simulation.physics.model import initialize, load_model, require
 
 

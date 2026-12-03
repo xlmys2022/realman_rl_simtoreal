@@ -9,7 +9,8 @@ from time import sleep
 import numpy as np
 
 from realman_rl_simtoreal.apps.cli.real_hardware import add_arm_arguments, print_json
-from realman_rl_simtoreal.hardware.realman import RealManArm, RealManGripper
+from realman_rl_simtoreal.hardware.gripper import RealManGripper
+from realman_rl_simtoreal.hardware.realman import RealManArm
 
 
 def main(argv=None):

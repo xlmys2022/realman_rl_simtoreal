@@ -6,11 +6,11 @@ from pathlib import Path
 
 import numpy as np
 
-from realman_rl_simtoreal.deployment.calibration import DEFAULT_CALIBRATION, load_calibration
-from realman_rl_simtoreal.deployment.policy_io import RealVisualPolicyIO
-from realman_rl_simtoreal.deployment.rgbd_recording import load_recording
-from realman_rl_simtoreal.deployment.vision import cube_outline_yaw
-from realman_rl_simtoreal.hardware.realman_config import REALMAN_TABLETOP
+from realman_rl_simtoreal.perception.calibration import DEFAULT_CALIBRATION, load_calibration
+from realman_rl_simtoreal.deployment.policies import RealVisualPolicyIO
+from realman_rl_simtoreal.perception.rgbd_recording import load_recording
+from realman_rl_simtoreal.perception.localization import cube_outline_yaw
+from realman_rl_simtoreal.robot.realman_config import REALMAN_TABLETOP
 from realman_rl_simtoreal.perception.rgbd import RgbdFrame, UprightCubeDetector
 from realman_rl_simtoreal.tasks.grasp.tabletop_cartesian import CartesianTabletopConfig
 from realman_rl_simtoreal.tasks.grasp.tabletop_policy_io import action_contract, vision_contract
@@ -115,7 +115,7 @@ def main():
     config = CartesianTabletopConfig(scene_profile='realman_transfer', hand_eye_file=str(calibration.path))
     pairs = [replay(path, config, calibration) for path in args.recording]
     poses, recorded = zip(*pairs)
-    from realman_rl_simtoreal.simulation.runtime.observation_presets import observation_preset
+    from realman_rl_simtoreal.robot.observation_poses import observation_preset
 
     seeds = observation_preset('table_down', config.scene_profile).joints_deg
     comparison = config.with_scene('realman_hand_eye', hand_eye_file=calibration.path)

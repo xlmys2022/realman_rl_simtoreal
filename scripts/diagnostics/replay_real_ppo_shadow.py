@@ -9,17 +9,18 @@ import sys
 import numpy as np
 
 from realman_rl_simtoreal.apps.cli.real_hardware import print_json
-from realman_rl_simtoreal.deployment.calibration import CalibrationError
-from realman_rl_simtoreal.deployment.gripper_calibration import load_gripper_calibration
-from realman_rl_simtoreal.deployment.ppo_shadow import DEFAULT_PPO_CHECKPOINT, RealPPOShadow
-from realman_rl_simtoreal.deployment.rgbd_recording import load_recording
-from realman_rl_simtoreal.hardware.realman_config import REALMAN_TABLETOP
+from realman_rl_simtoreal.perception.calibration import CalibrationError
+from realman_rl_simtoreal.hardware.gripper_calibration import load_gripper_calibration
+from realman_rl_simtoreal.deployment.policies import DEFAULT_PPO_CHECKPOINT, RealPPOShadow
+from realman_rl_simtoreal.perception.rgbd_recording import load_recording
+from realman_rl_simtoreal.robot.realman_config import REALMAN_TABLETOP
 from realman_rl_simtoreal.perception.rgbd import RgbdFrame
+from realman_rl_simtoreal.robot.state import CartesianFeedback
 from realman_rl_simtoreal.tasks.grasp.tabletop_policy_io import (
-    JAW_WIDTH_SCALE_M, VisualPolicyProprioception, make_visual_tracker,
+    JAW_WIDTH_SCALE_M, make_visual_tracker,
 )
 from realman_rl_simtoreal.utils.artifacts import write_json
-from realman_rl_simtoreal.utils.geometry import euler_matrix
+from realman_rl_simtoreal.robot.geometry import euler_matrix
 
 
 def _frame_matches(frame, name, pose):
@@ -121,7 +122,7 @@ def main(argv=None):
                 raise ValueError('施加本体样本前须核对训练观察位和固定腕姿')
             with args.samples.open(encoding='utf-8') as stream:
                 for line in stream:
-                    sample = VisualPolicyProprioception(**json.loads(line))
+                    sample = CartesianFeedback(**json.loads(line))
                     if not report['requests']:
                         if np.linalg.norm(sample.tcp_base_m-startup['last_tcp_base_m']) > .001:
                             raise ValueError('首条本体样本 TCP 与锁存帧的机械臂状态不匹配')

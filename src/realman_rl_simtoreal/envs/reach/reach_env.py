@@ -10,7 +10,7 @@ import numpy as np
 
 from ...simulation.physics.joint_control import advance_control_cycle, ControlCycleError, validate_target
 from ...simulation.motion.traditional_ee_control import check_motion, MAX_TRANSLATION, MAX_ACTUAL_ORIENTATION_ERROR
-from ...simulation.motion.kinematics import Kinematics, IKResult, rotation_vector
+from ...control.kinematics import Kinematics, IKResult, rotation_vector
 from ...simulation.physics.model import load_model, initialize
 from ...tasks.reach.config import OBSERVATION_MODES
 from ...tasks.reach.reward import REWARD_MODES, REWARD_COMPONENT_KEYS, progress_parameters

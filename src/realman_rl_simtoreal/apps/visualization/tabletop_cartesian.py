@@ -69,7 +69,8 @@ def run(args):
                         desired_tcp_m=list(cfg.observation_tcp),camera_optical_frame_calibrated=report['camera_calibrated'])
             path=args.json
         else:
-            from ...rl.ppo_cartesian import load,evaluate
+            from ...rl.ppo_cartesian import load
+            from realman_rl_simtoreal.evaluation.tabletop_cartesian import evaluate_ppo as evaluate
             model,config=load(args.model)
             result=evaluate(model,config,[args.seed],full=not args.saved_task,tick=tick,
                             observation_pose=getattr(args,'observation_pose',None),

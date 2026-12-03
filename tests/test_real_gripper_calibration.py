@@ -6,8 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from realman_rl_simtoreal.deployment.calibration import CalibrationError
-from realman_rl_simtoreal.deployment.gripper_calibration import load_gripper_calibration
+from realman_rl_simtoreal.perception.calibration import CalibrationError
+from realman_rl_simtoreal.hardware.gripper_calibration import load_gripper_calibration
 from realman_rl_simtoreal.tasks.grasp.tabletop_policy_io import JAW_WIDTH_SCALE_M
 
 

@@ -15,7 +15,7 @@ from realman_rl_simtoreal.simulation.motion import traditional_ee_control as ee
 _spec = importlib.util.spec_from_file_location("_test_compare_controllers", ROOT / "scripts/diagnostics/compare_controllers.py")
 compare = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(compare)
-from realman_rl_simtoreal.simulation.motion.kinematics import Kinematics
+from realman_rl_simtoreal.control.kinematics import Kinematics
 
 
 class GravityCompensationTests(unittest.TestCase):

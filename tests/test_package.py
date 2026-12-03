@@ -21,10 +21,8 @@ SCRIPT_PATHS = {'train_ppo_tabletop_cartesian':'train/train_ppo_tabletop_cartesi
  'render_ppo_tabletop_cartesian':'demos/render_ppo_tabletop_cartesian.py',
  'move_to_observation_pose':'demos/move_to_observation_pose.py',
  'train_ppo_reach': 'train/train_ppo_reach.py',
- 'train_bc_reach': 'train/train_bc_reach.py',
- 'collect_reach_demonstrations': 'train/collect_reach_demonstrations.py',
+ 'grasp_real_cube': 'deploy/grasp_real_cube.py',
  'evaluate_ppo_reach': 'evaluate/evaluate_ppo_reach.py',
- 'evaluate_bc_reach': 'evaluate/evaluate_bc_reach.py',
  'evaluate_reach_baselines': 'evaluate/evaluate_reach_baselines.py',
  'view_robot': 'demos/view_robot.py',
  'control_joints': 'demos/control_joints.py',
@@ -61,7 +59,9 @@ import realman_rl_simtoreal.vendor
 import realman_rl_simtoreal.tasks
 import realman_rl_simtoreal.rl
 import realman_rl_simtoreal.rl.common
-import realman_rl_simtoreal.imitation
+import realman_rl_simtoreal.robot
+import realman_rl_simtoreal.control
+import realman_rl_simtoreal.monitoring
 import realman_rl_simtoreal.utils
 import realman_rl_simtoreal.evaluation
 import realman_rl_simtoreal.apps.cli
@@ -88,7 +88,7 @@ os.environ.pop('PYGLFW_LIBRARY_VARIANT',None)
 before=os.environ.get('PYGLFW_LIBRARY_VARIANT')
 from realman_rl_simtoreal.paths import PROJECT_ROOT, DEFAULT_SCENE, DEFAULT_URDF
 from realman_rl_simtoreal.simulation.physics.model import load_model, initialize
-from realman_rl_simtoreal.simulation.motion.kinematics import Kinematics
+from realman_rl_simtoreal.control.kinematics import Kinematics
 assert sys.flags.isolated and '/nonexistent/ros/python' not in sys.path
 assert DEFAULT_SCENE.is_file() and DEFAULT_URDF.is_file()
 assert (PROJECT_ROOT/'pyproject.toml').is_file()
@@ -112,7 +112,7 @@ class BlockSDK(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0,BlockSDK())
 from realman_rl_simtoreal.simulation.physics.model import load_model,initialize
 from realman_rl_simtoreal.simulation.physics.joint_control import run_segment
-from realman_rl_simtoreal.simulation.motion.kinematics import Kinematics
+from realman_rl_simtoreal.control.kinematics import Kinematics
 from realman_rl_simtoreal.simulation.motion.traditional_ee_control import check_motion
 from realman_rl_simtoreal.vendor.realman_fk import RealManFK,SDKUnavailable
 from realman_rl_simtoreal.vendor.realman_ik import RealManIK
@@ -160,7 +160,7 @@ for constructor in (lambda:RealManFK(),lambda:RealManIK(kin.limits)):
         discovered = set(find_packages(where=str(ROOT/'src'), include=['realman_rl_simtoreal*']))
         for suffix in ('tasks.reach', 'tasks.grasp', 'envs.reach', 'envs.grasp',
                        'simulation.physics', 'simulation.motion', 'simulation.devices', 'simulation.runtime',
-                       'rl', 'rl.common', 'imitation', 'utils', 'evaluation',
+                       'rl', 'rl.common', 'robot', 'control', 'monitoring', 'utils', 'evaluation',
                        'apps.cli', 'apps.training', 'apps.visualization', 'hardware', 'deployment'):
             self.assertIn('realman_rl_simtoreal.'+suffix, discovered)
 
@@ -183,7 +183,8 @@ for constructor in (lambda:RealManFK(),lambda:RealManIK(kin.limits)):
                 else:
                     continue
                 self.assertFalse(any(n=='scripts' or n.startswith('scripts.') for n in imports))
-                self.assertFalse(any(n.startswith('realman_rl_simtoreal.experiments') for n in imports))
+                self.assertFalse(any(n == 'experiments' or n.startswith(('experiments.', 'realman_rl_simtoreal.experiments'))
+                                     for n in imports))
                 if '.envs.' in name or '.tasks.' in name:
                     self.assertFalse(any(n.startswith(('realman_rl_simtoreal.rl',
                                                        'realman_rl_simtoreal.imitation',
@@ -201,6 +202,13 @@ for constructor in (lambda:RealManFK(),lambda:RealManIK(kin.limits)):
                 if name.startswith(('realman_rl_simtoreal.simulation.', 'realman_rl_simtoreal.envs.',
                                     'realman_rl_simtoreal.tasks.', 'realman_rl_simtoreal.evaluation.')):
                     self.assertFalse(any(n.startswith('realman_rl_simtoreal.apps') for n in imports))
+                if '.hardware.' in name or '.simulation.' in name or '.tasks.' in name:
+                    self.assertFalse(any(n.startswith('realman_rl_simtoreal.deployment') for n in imports))
+                if '.hardware.' in name:
+                    self.assertFalse(any(n.startswith(('realman_rl_simtoreal.rl',
+                        'realman_rl_simtoreal.tasks','realman_rl_simtoreal.monitoring')) for n in imports))
+                if '.simulation.' in name or '.tasks.' in name:
+                    self.assertFalse(any(n.startswith('realman_rl_simtoreal.hardware') for n in imports))
                 if '.simulation.' in name:
                     self.assertFalse(any(n.startswith(('realman_rl_simtoreal.vendor','realman_rl_simtoreal.rl','realman_rl_simtoreal.imitation','realman_rl_simtoreal.tasks','realman_rl_simtoreal.utils',
                                                        'realman_rl_simtoreal.apps.visualization.viewer',
@@ -239,8 +247,7 @@ for constructor in (lambda:RealManFK(),lambda:RealManIK(kin.limits)):
                    for node in imports):
                 script_paths[path.stem] = str(path.relative_to(ROOT/'scripts'))
         for name,script_path in sorted(script_paths.items()):
-            if name in ('train_ppo_reach','train_bc_reach','collect_reach_demonstrations',
-                        'evaluate_ppo_reach','evaluate_bc_reach','probe_reach_env') and util.find_spec('stable_baselines3') is None:
+            if name in ('train_ppo_reach','evaluate_ppo_reach','probe_reach_env') and util.find_spec('stable_baselines3') is None:
                 continue
             if name.startswith('plot_') and util.find_spec('matplotlib') is None:
                 continue
