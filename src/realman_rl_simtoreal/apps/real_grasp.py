@@ -52,7 +52,7 @@ def warm_up_vision(camera):
         camera.capture()
 
 
-def survey(args, calibration, data):
+def survey(args, calibration, data, *, monitor=None):
     """现场限值未填完整时仍可只读核验方块与观察姿态。"""
     geometry = data.get("grasp")
     table = geometry.get("table_z_base_m") if isinstance(geometry, dict) else None
@@ -60,7 +60,7 @@ def survey(args, calibration, data):
         raise ValueError("实测 grasp.table_z_base_m 未填写")
     if not isfinite(args.max_spread_mm) or args.max_spread_mm <= 0:
         raise ValueError("--max-spread-mm 须为有限正数")
-    with RealManArm(args.ip, port=args.port, timeout_ms=args.arm_timeout_ms) as arm:
+    with RealManArm(args.ip, port=args.port, timeout_ms=args.arm_timeout_ms, monitor=monitor) as arm:
         state = arm.read_state()
         print_json({"controller": arm.identity, "frames": arm.read_frames(),
                     "collision_stage": arm.read_collision_stage(), "joint_deg": state.joint_deg.tolist(),
@@ -74,7 +74,7 @@ def survey(args, calibration, data):
     return 0
 
 
-def run_ppo(args, calibration, data, log, *, profile):
+def run_ppo(args, calibration, data, log, *, profile, monitor=None):
     def confirm(action, details):
         log.record('confirmation_requested', action=action, details=details)
         accepted = confirm_motion(action, details)
@@ -82,8 +82,8 @@ def run_ppo(args, calibration, data, log, *, profile):
         return accepted
 
     policy = RealPPOShadow(args.model, cycle_tolerance_s=LIVE_CYCLE_TOLERANCE_S,
-                           max_skipped_cycles=None, control_period_s=args.control_period_ms / 1000)
-    reach = RealPPOReach(args.reach_model, policy.start_tcp_base_m, policy.config)
+                           max_skipped_cycles=None, control_period_s=args.control_period_ms / 1000, monitor=monitor)
+    reach = RealPPOReach(args.reach_model, policy.start_tcp_base_m, policy.config, monitor=monitor)
     live_config = args.gripper_calibration is not None
     site = grasp_site(data, calibration, until="lift" if live_config else "open")
     regions = (site.motion,)
@@ -141,7 +141,7 @@ def run_ppo(args, calibration, data, log, *, profile):
     config = policy.config
     log.stage('connect_controller', controller_ip=args.ip, motion_enabled=summary["motion_enabled"])
     with RealManArm(args.ip, port=args.port, timeout_ms=args.arm_timeout_ms, limits=site.motion,
-                    enable_motion=summary["motion_enabled"], confirm=confirm) as arm:
+                    enable_motion=summary["motion_enabled"], confirm=confirm, monitor=monitor) as arm:
         if args.release_at_table:
             log.stage('release_at_table')
             released = release_ppo_jaw_at_table(policy, site, arm, gaps, workcell=workcell)
@@ -171,7 +171,7 @@ def run_ppo(args, calibration, data, log, *, profile):
             if args.execute:
                 session = GraspSession(policy, site, arm, camera, gaps, warm_up=warm_up_vision,
                                        workspace_regions=regions, planar_workspace=planar_workspace,
-                                       record=log.record)
+                                       record=log.record, monitor=monitor)
                 report = execute_ppo_grasp(policy, session, site.motion, confirm, reach=reach, log=log)
                 report["motion_sent"] = session.servo.motion_sent
                 report["feedback_slots_skipped"] = session.servo.feedback.skipped_cycles
@@ -218,6 +218,19 @@ def run_ppo(args, calibration, data, log, *, profile):
     return 0 if not report["start_rejections"] else 2
 
 
+def _communication_publisher(args):
+    if args.monitor_socket is None or args.validate_site:
+        return None
+    try:
+        from ..monitoring.communication_monitor import CommunicationPublisher
+
+        period_s = args.control_period_ms / 1000 if args.command == "ppo" and args.execute else None
+        return CommunicationPublisher(args.monitor_socket, ip=args.ip, stage=args.command, period_s=period_s)
+    except Exception as exc:
+        print(f"无法启动通信监控 · {exc}", file=sys.stderr)
+        return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -258,6 +271,7 @@ def main(argv=None):
         vision_command.add_argument("--camera-timeout-ms", type=int, default=2000)
     for command in (move, open_jaw, grasp, survey_pose, ppo):
         add_arm_arguments(command, required=command is survey_pose)
+        command.add_argument("--monitor-socket", type=Path, help="向同机 Communication Monitor 发布事件（默认关闭）")
         command.add_argument("--site", type=Path, required=command is not ppo,
                              help="经现场验收的抓取 JSON，PPO 默认使用当前工位配置")
         command.add_argument("--calibration", type=Path, default=None if command is ppo else DEFAULT_CALIBRATION)
@@ -298,10 +312,11 @@ def main(argv=None):
     if args.command == "move" and not 0 < args.position_tolerance_mm <= 1.:
         parser.error("--position-tolerance-mm 必须在 (0, 1] 内")
 
+    monitor = _communication_publisher(args)
     log = None
     try:
         if args.command == "ppo":
-            log = RunLog(args.run_dir)
+            log = RunLog(args.run_dir, monitor=monitor)
             log.stage('configuration')
             print_json({"ppo_run_summary": str(log.summary_path)})
         calibration = load_calibration(args.calibration)
@@ -309,9 +324,9 @@ def main(argv=None):
         if args.command == "survey":
             print_json({"command": "survey", "calibration": str(calibration.path),
                         "calibration_sha256": calibration.checksum(), "motion_enabled": False})
-            return survey(args, calibration, data)
+            return survey(args, calibration, data, monitor=monitor)
         if args.command == "ppo":
-            return run_ppo(args, calibration, data, log, profile=profile)
+            return run_ppo(args, calibration, data, log, profile=profile, monitor=monitor)
         if args.command == "grasp":
             requested_grasp_stages(args.until, args.checkpoint)
             site = grasp_site(data, calibration, until=args.until)
@@ -325,7 +340,8 @@ def main(argv=None):
             return 0
 
         with RealManArm(args.ip, port=args.port, timeout_ms=args.arm_timeout_ms, limits=motion,
-                        enable_motion=args.execute, confirm=confirm_motion if args.execute else None) as arm:
+                        enable_motion=args.execute, confirm=confirm_motion if args.execute else None,
+                        monitor=monitor) as arm:
             state = arm.check_motion_ready()
             tcp = state.T_base_flange @ motion.T_flange_tcp
             print_json({"controller": arm.identity, "frames": arm.read_frames(),
@@ -345,8 +361,10 @@ def main(argv=None):
                     end = arm.move_linear_tcp(target_tcp_m, speed_pct=args.speed_pct, preflight=verify_move,
                                               position_tolerance_m=args.position_tolerance_mm/1000,
                                               report=lambda values: print_json({"status": "motion_timing", **values}))
-                    print_json({"status": "move_completed",
-                                "tcp_m": (end.T_base_flange @ motion.T_flange_tcp)[:3, 3].tolist()})
+                    measured_tcp = (end.T_base_flange @ motion.T_flange_tcp)[:3, 3].tolist()
+                    print_json({"status": "move_completed", "tcp_m": measured_tcp})
+                    if monitor is not None:
+                        monitor.note("move_completed", tcp_base_m=measured_tcp, target_tcp_base_m=target_tcp_m)
                 return 0
 
             gripper = RealManGripper(arm, limits=jaw)
@@ -355,7 +373,10 @@ def main(argv=None):
             gripper.verify_ready(jaw_state)
             if args.command == "open":
                 if args.execute:
-                    print_json({"status": "open_confirmed", "gripper": asdict(gripper.open_max())})
+                    opened = asdict(gripper.open_max())
+                    print_json({"status": "open_confirmed", "gripper": opened})
+                    if monitor is not None:
+                        monitor.note("open_confirmed", gripper=opened)
                 return 0
 
             motion.require_speed(site.geometry.speed_pct, arm.read_max_line_speed())
@@ -385,8 +406,14 @@ def main(argv=None):
                 print_json(dict(status="plan_checked", start_after=args.checkpoint, until=args.until, **plan.report()))
                 if not args.execute:
                     return 0
+
+                def report_grasp(values):
+                    print_json(values)
+                    monitor.note("traditional_stage_completed", **values)
+
                 result = execute_grasp(plan, site, calibration.cube_edge_m, arm, gripper, observe,
-                                       until=args.until, report=print_json, start_after=args.checkpoint,
+                                       until=args.until, report=print_json if monitor is None else report_grasp,
+                                       start_after=args.checkpoint,
                                        observe_lift=observe_lift)
                 print_json(result)
                 return 2 if result["status"] == "lift_needs_visual_confirmation" else 0
@@ -397,5 +424,10 @@ def main(argv=None):
     except (RuntimeError, OSError, ValueError) as exc:
         if log is not None:
             log.finish('failed', error=str(exc), error_type=type(exc).__name__)
+        elif monitor is not None:
+            monitor.note("control_rejected", error_type=type(exc).__name__, reason=str(exc))
         print(f"本次验收中止 · {exc}", file=sys.stderr)
         return 1
+    finally:
+        if monitor is not None:
+            monitor.close()

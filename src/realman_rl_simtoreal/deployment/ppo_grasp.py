@@ -151,7 +151,7 @@ class GraspSession:
     """组织固定观察位与低位复拍，向笛卡尔伺服提供各阶段的几何约束。"""
 
     def __init__(self, policy, site, arm, camera, gaps, *, warm_up, workspace_regions=None,
-                 planar_workspace=None, record=None):
+                 planar_workspace=None, record=None, monitor=None):
         self.policy, self.site, self.arm, self.camera = policy, site, arm, camera
         self.warm_up = warm_up
         self._regions = workspace_regions or (site.motion,)
@@ -165,7 +165,7 @@ class GraspSession:
             request_speed_m_s=config.tcp_request_speed_limit_m_s, joint_step_rad=config.joint_step,
             initial_width_m=config.initial_width, initial_gap_tolerance_m=START_GAP_TOLERANCE_M,
             jaw_margin_m=config.jaw_margin, jaw_step_m=config.jaw_delta_scale,
-            workspace_regions=self._regions, planar_workspace=planar_workspace, record=record,
+            workspace_regions=self._regions, planar_workspace=planar_workspace, record=record, monitor=monitor,
         )
 
     def _emit(self, event, **values):

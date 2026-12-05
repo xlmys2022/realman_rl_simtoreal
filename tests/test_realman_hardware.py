@@ -3,6 +3,8 @@
 from contextlib import ExitStack
 from ctypes import Structure, c_int
 from dataclasses import replace
+from itertools import product
+import json
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -13,6 +15,7 @@ from realman_rl_simtoreal.hardware import HardwareError, HardwareTimeout
 from realman_rl_simtoreal.hardware.cartesian_servo import RealManCartesianServo
 from realman_rl_simtoreal.hardware.gripper import RealManGripper
 from realman_rl_simtoreal.hardware.realman import RealManArm
+from realman_rl_simtoreal.monitoring.communication_monitor import CommunicationPublisher
 from realman_rl_simtoreal.robot.realman_config import REALMAN_HARDWARE
 from realman_rl_simtoreal.hardware.safety import GripperLimits, GripperOpeningLimits, MotionLimits, MotionSafetyError
 
@@ -73,9 +76,9 @@ class ArmTests(unittest.TestCase):
                                             (70, 200), .5)
         self.target = np.array([-0.012, 0., 1.1892])
 
-    def arm(self, *, motion=False, limits=None):
+    def arm(self, *, motion=False, limits=None, monitor=None):
         return RealManArm("192.0.2.1", timeout_ms=180, enable_motion=motion,
-                          limits=limits if limits is not None else self.limits, confirm=self.confirm)
+                          limits=limits if limits is not None else self.limits, confirm=self.confirm, monitor=monitor)
 
     def test_read_only_returns_live_dh_flange_gripper_and_time(self):
         with self.arm() as arm:
@@ -134,8 +137,9 @@ class ArmTests(unittest.TestCase):
         gaps = SimpleNamespace(path='fixture', opening_uses_closing=False,
                                gap_from_feedback=lambda *_: .06, command_for_gap=lambda *_: 400,
                                gap_from_command=lambda *_: .058)
-        for ack in (0, -2):
-            with self.subTest(ack=ack), ExitStack() as stack:
+        baseline = {}
+        for period, ack, enabled in product((.05, .1), (0, -2), (False, True)):
+            with self.subTest(period=period, ack=ack, monitor=enabled), ExitStack() as stack:
                 self.client.reset_mock()
                 self.client.rm_movel.return_value = ack
                 clock = [1.]
@@ -150,22 +154,40 @@ class ArmTests(unittest.TestCase):
                 for module in ('realman', 'gripper', 'communication', 'cartesian_servo'):
                     stack.enter_context(patch(f'realman_rl_simtoreal.hardware.{module}.monotonic', lambda: clock[0]))
                 stack.enter_context(patch('realman_rl_simtoreal.hardware.communication.sleep', wait))
+                publisher = None
+                sock = Mock()
+                monitor_module = 'realman_rl_simtoreal.monitoring.communication_monitor'
+                if enabled:
+                    stack.enter_context(patch(monitor_module + '.monotonic', lambda: clock[0]))
+                    with patch(monitor_module + '.socket.socket', return_value=sock):
+                        publisher = CommunicationPublisher('/tmp/fake-monitor.sock', ip='192.0.2.1',
+                                                           stage='ppo_reach', period_s=period)
+                    stack.callback(publisher.close)
+                sdk_clock = Mock(side_effect=(lambda: clock[0]) if enabled else AssertionError('monitor touched clock'))
+                stack.enter_context(patch('realman_rl_simtoreal.hardware.sdk.monotonic', sdk_clock))
                 for name in ('rm_get_current_arm_state', 'rm_get_gripper_state', 'rm_get_arm_current_trajectory'):
                     method = getattr(self.client, name)
                     method.side_effect = lambda call=method: query(call)
 
                 record = Mock()
-                arm = stack.enter_context(self.arm(motion=True))
+
+                def emit(event, **values):
+                    record(event, **values)
+                    if publisher is not None:
+                        publisher.record(dict(event=event, monotonic_s=clock[0], **values))
+
+                arm = stack.enter_context(self.arm(motion=True, monitor=publisher))
                 servo = RealManCartesianServo(
                     arm, self.limits, self.gripper_limits, 3, gaps, model, table_z_m=0.,
-                    period_s=.1, tolerance_s=.02, max_skipped_cycles=1, reference_period_s=.05,
+                    period_s=period, tolerance_s=.02, max_skipped_cycles=1, reference_period_s=.05,
                     request_speed_m_s=.005, joint_step_rad=.01, initial_width_m=.06,
-                    initial_gap_tolerance_m=.001, jaw_margin_m=.001, jaw_step_m=.003, record=record,
+                    initial_gap_tolerance_m=.001, jaw_margin_m=.001, jaw_step_m=.003, record=emit, monitor=publisher,
                 )
                 live = arm.motion_snapshot()
                 servo.preflight(live)
                 sample, _, _ = servo.read_initial(live)
                 servo.start_clock(sample)
+                prelude = list(self.client.mock_calls)
                 self.client.mock_calls.clear()
                 target = origin + [.00009, 0., 0.]
                 request = dict(cycle=0, scheduled_s=sample.timestamp_s, tcp_candidate_base_m=target, jaw_target_m=.058)
@@ -187,6 +209,43 @@ class ArmTests(unittest.TestCase):
                     self.client.rm_set_arm_stop.assert_called_once_with()
                     self.client.rm_set_gripper_position.assert_not_called()
                 self.client.rm_movel.assert_called_once_with([*target, 0., 0., 0.], 3, 0, 0, 0)
+                arm.close()
+                actual = prelude + list(self.client.mock_calls), record.call_args_list
+                if not enabled:
+                    baseline[period, ack] = actual
+                    sdk_clock.assert_not_called()
+                    continue
+                self.assertEqual(actual, baseline[period, ack])
+                publisher.close()
+                rows = [json.loads(call.args[0]) for call in sock.sendto.call_args_list]
+                move = [row for row in rows if row.get('operation') == 'rm_movel']
+                self.assertEqual([row['kind'] for row in move], ['sdk_begin', 'sdk_end'])
+                self.assertEqual(move[0]['call_id'], move[1]['call_id'])
+                self.assertEqual(move[1]['code'], ack)
+                self.assertEqual((move[1]['epoch'], move[1]['cycle']), (1, 0))
+                self.assertEqual(move[1]['outcome'], 'ok' if ack == 0 else 'timeout')
+                if ack == 0:
+                    reads = [row for row in rows if row['kind'] == 'sdk_end' and row['cycle'] == 1]
+                    self.assertEqual([row['operation'] for row in reads[:3]],
+                                     ['rm_get_current_arm_state', 'rm_get_gripper_state',
+                                      'rm_get_arm_current_trajectory'])
+                    self.assertLessEqual(reads[0]['t'], reads[1]['started_s'])
+                    self.assertTrue(any(row['kind'] == 'span' and row['name'] == 'wait_read' for row in rows))
+                else:
+                    stop = next(row for row in rows if row.get('operation') == 'rm_set_arm_stop')
+                    self.assertIsNone(stop['cycle'])
+
+    def test_sdk_observer_exceptions_never_repeat_a_command_or_hide_its_failure(self):
+        monitor = Mock()
+        monitor.sdk_begin.side_effect = [OSError('observer failed'), *range(1, 20)]
+        monitor.sdk_end.side_effect = RuntimeError('observer failed after call')
+        with self.arm(motion=True, monitor=monitor) as arm:
+            self.client.rm_movel.return_value = -2
+            with self.assertRaises(HardwareTimeout):
+                arm._send_linear_pose(np.zeros(6), 3)
+        self.client.rm_movel.assert_called_once()
+        self.client.rm_create_robot_arm.assert_called_once()
+        self.client.rm_delete_robot_arm.assert_called_once()
 
     def test_enabling_motion_requires_site_limits(self):
         with self.assertRaisesRegex(ValueError, "MotionLimits"):

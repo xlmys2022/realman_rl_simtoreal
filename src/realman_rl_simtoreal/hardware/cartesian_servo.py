@@ -72,7 +72,7 @@ class RealManCartesianServo:
     def __init__(self, arm, limits, gripper_limits, speed_pct, gaps, collision_model, *, table_z_m,
                  period_s, tolerance_s, max_skipped_cycles, reference_period_s, request_speed_m_s,
                  joint_step_rad, initial_width_m, initial_gap_tolerance_m, jaw_margin_m, jaw_step_m,
-                 workspace_regions=None, planar_workspace=None, record=None):
+                 workspace_regions=None, planar_workspace=None, record=None, monitor=None):
         self.arm = arm
         self.limits = limits
         self.gripper_limits = gripper_limits
@@ -84,10 +84,11 @@ class RealManCartesianServo:
         self._regions = workspace_regions or (limits,)
         self._planar_workspace = planar_workspace
         self._record = record
+        self._monitor = monitor
         self._period = period_s
         self.feedback = FeedbackCycle(arm._connection.set_receive_timeout, arm.timeout_ms,
                                       period_s=period_s, tolerance_s=tolerance_s,
-                                      max_skipped_cycles=max_skipped_cycles, record=self._emit)
+                                      max_skipped_cycles=max_skipped_cycles, record=self._emit, monitor=monitor)
         self._joint_step = joint_step_rad
         self._speed = MotionSpeedMonitor(limits.max_linear_speed_m_s,
                                          np.rad2deg(joint_step_rad / reference_period_s))
@@ -331,6 +332,9 @@ class RealManCartesianServo:
         if self._jaw_sent_at is not None:
             if self._jaw_position_complete(jaw, width):
                 self._jaw_sent_at = None
+                if self._monitor is not None:
+                    event = 'jaw_force_stopped' if jaw.mode == 6 else 'jaw_arrived'
+                    self._monitor.note(event, jaw_opening_raw=jaw.opening_raw, gripper_width_m=width)
             elif jaw.timestamp_s - self._jaw_sent_at >= self.gripper_limits.completion_timeout_s:
                 raise HardwareTimeout('夹爪位置指令未确认到位或力控停止')
         elif self._force_pick_at is None and jaw.mode in (4, 5):
@@ -409,6 +413,9 @@ class RealManCartesianServo:
             settled = np.linalg.norm(actual - previous) <= TCP_MIN_TARGET_CHANGE_M
         if trajectory == 0 and (error <= .0001 or (settled and error <= TCP_SETTLED_SEGMENT_ERROR_M)):
             self._pending = None
+            if self._monitor is not None:
+                self._monitor.note('arm_arrived', tracking_error_m=float(error), tcp_base_m=actual.tolist(),
+                                   target_tcp_base_m=target.tolist())
             if error > .0001:
                 self._emit('arm_segment_settled', tracking_error_m=float(error), tcp_base_m=actual.tolist())
         elif age >= self.limits.completion_timeout_s:

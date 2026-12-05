@@ -16,7 +16,7 @@ DEFAULT_PPO_RUN_DIR = OUTPUTS / 'validation/realman_ppo_deployment/runs'
 
 
 class RunLog:
-    def __init__(self, root):
+    def __init__(self, root, *, monitor=None):
         root = Path(root).resolve()
         root.mkdir(parents=True, exist_ok=True)
         now = datetime.now(timezone.utc)
@@ -24,15 +24,20 @@ class RunLog:
         self.summary_path = self.directory / 'summary.json'
         self.summary = dict(schema=1, started_at_utc=now.isoformat(), status='running', stages=[])
         self._events = []
+        self._monitor = monitor
 
     def stage(self, name, **values):
         self.summary['stage'] = name
         self.summary['stages'].append(dict(stage=name, monotonic_s=monotonic(), **values))
         self._write_summary()
+        if self._monitor is not None:
+            self._monitor.stage(name, self.summary['stages'][-1]['monotonic_s'])
 
     def record(self, event, **values):
         # 实时循环只保留内存记录，止停后统一落盘。
         self._events.append(dict(event=event, stage=self.summary['stage'], monotonic_s=monotonic(), **values))
+        if self._monitor is not None:
+            self._monitor.record(self._events[-1])
 
     def finish(self, status, **values):
         trace = self.directory / 'trace.jsonl'
@@ -48,6 +53,9 @@ class RunLog:
         self.summary.update(status=status, finished_at_utc=datetime.now(timezone.utc).isoformat(),
                             events=dict(counts), **delays, **values)
         self._write_summary()
+        if self._monitor is not None:
+            self._monitor.note('run_finished', status=status, physical_success=values.get('physical_success'),
+                               error_type=values.get('error_type'), error=values.get('error'))
 
     def _write_summary(self):
         temporary = self.directory / 'summary.tmp'

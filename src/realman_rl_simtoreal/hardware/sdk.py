@@ -5,6 +5,7 @@ from functools import lru_cache
 from importlib import import_module
 from ipaddress import IPv4Address
 from threading import Lock, RLock
+from time import monotonic
 
 from . import HardwareError, HardwareTimeout
 
@@ -32,7 +33,7 @@ class RealManConnection:
 
     _session_lock = Lock()
 
-    def __init__(self, ip, port, timeout_ms):
+    def __init__(self, ip, port, timeout_ms, *, monitor=None):
         self.ip = str(IPv4Address(ip))
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("控制器端口必须为 1–65535")
@@ -45,6 +46,34 @@ class RealManConnection:
         self._client = None
         self._sdk = None
         self.connected = False
+        self._monitor = monitor
+
+    def _invoke(self, operation, function, *args):
+        monitor = self._monitor
+        if monitor is None:
+            return function(*args)
+        try:
+            call_id = monitor.sdk_begin(operation, args)
+        except Exception:
+            call_id = None
+        if call_id is None:
+            return function(*args)
+
+        # The SDK call stays owned by this connection, including on observer failure.
+        started_s = monotonic()
+        result = error = None
+        try:
+            result = function(*args)
+            return result
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            ended_s = monotonic()
+            try:
+                monitor.sdk_end(call_id, operation, args, started_s, ended_s, result, error)
+            except Exception:
+                pass
 
     def open(self):
         with self.lock:
@@ -54,9 +83,9 @@ class RealManConnection:
             try:
                 self._sdk = _load_sdk()
                 self._client = self._sdk.RoboticArm()
-                self._client.rm_set_timeout(self.timeout_ms)
+                self._invoke("rm_set_timeout", self._client.rm_set_timeout, self.timeout_ms)
                 try:
-                    handle = self._client.rm_create_robot_arm(self.ip, self.port)
+                    handle = self._invoke("rm_create_robot_arm", self._client.rm_create_robot_arm, self.ip, self.port)
                 except (ValueError, OSError) as exc:
                     raise HardwareError(f"连接 RealMan {self.ip}:{self.port} 失败 · {exc}") from exc
                 if handle.id <= 0:
@@ -75,7 +104,7 @@ class RealManConnection:
                 return
             try:
                 if self._client is not None and getattr(self._client, "handle", None):
-                    _check_status("断开 RealMan", self._client.rm_delete_robot_arm())
+                    _check_status("断开 RealMan", self._invoke("rm_delete_robot_arm", self._client.rm_delete_robot_arm))
             finally:
                 self.connected = False
                 self._client = self._sdk = None
@@ -91,7 +120,8 @@ class RealManConnection:
             self._require_connection()
             sdk = self._sdk
             info = sdk.rm_robot_info_t()
-            _check_status("rm_get_robot_info", sdk.rm_get_robot_info(self._client.handle, byref(info)))
+            _check_status("rm_get_robot_info", self._invoke("rm_get_robot_info", sdk.rm_get_robot_info,
+                                                         self._client.handle, byref(info)))
             return {
                 "arm_model_value": info.arm_model,
                 "force_type_value": info.force_type,
@@ -103,24 +133,24 @@ class RealManConnection:
         """在已独占的连接上调整当前 SDK 接收超时，单位 ms。"""
         with self.lock:
             self._require_connection()
-            self._client.rm_set_timeout(timeout_ms)
+            self._invoke("rm_set_timeout", self._client.rm_set_timeout, timeout_ms)
 
     def read(self, operation):
         with self.lock:
             self._require_connection()
-            status, data = getattr(self._client, operation)()
+            status, data = self._invoke(operation, getattr(self._client, operation))
             _check_status(operation, status)
             return data
 
     def command(self, operation, *args):
         with self.lock:
             self._require_connection()
-            _check_status(operation, getattr(self._client, operation)(*args))
+            _check_status(operation, self._invoke(operation, getattr(self._client, operation), *args))
 
     def read_trajectory(self):
         with self.lock:
             self._require_connection()
             operation = "rm_get_arm_current_trajectory"
-            data = self._client.rm_get_arm_current_trajectory()
+            data = self._invoke(operation, self._client.rm_get_arm_current_trajectory)
             _check_status(operation, data["return_code"])
             return data["trajectory_type"]

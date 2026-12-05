@@ -28,4 +28,31 @@ python -I scripts/deploy/grasp_real_cube.py ppo --ip "$CONTROLLER_IP" --execute
 
 每次部署在 `outputs/validation/realman_ppo_deployment/runs/` 写入 `summary.json` 和 `trace.jsonl`。摘要记录阶段、配置来源、检查点、结果及延迟分布。明细按阶段与周期记录 PPO 原始动作、Box 裁剪动作、米制候选、实际 SDK 指令和回执、实测臂爪状态、运动增量及限幅、延迟或拒绝原因。反馈时间来自主机单调时钟的查询窗口。下发事件与确认回执独立记录。
 
-闭环监控直接消费当前控制循环已有的数据。停机时可单独用 `scripts/diagnostics/check_realman_communication.py` 做原有 50 ms 只读通信检查。既有真机验收数据见 [历史部署记录](../experiments/notes/realman_ppo_deployment.md)。
+停机时可单独用 `scripts/diagnostics/check_realman_communication.py` 做原有 50 ms 主动只读检查。既有真机验收数据见 [历史部署记录](../experiments/notes/realman_ppo_deployment.md)。
+
+## Communication Monitor
+
+在部署所在的 Linux 主机运行查看器。它使用 Python 的 Tkinter，需要可用的桌面显示。选择一个当前用户拥有的私有目录，并在两个终端中使用相同的绝对地址。例如在两个终端设置相同的 `SOCKET`，其中父目录先创建一次。
+
+```bash
+install -d -m 700 "$XDG_RUNTIME_DIR/realman-monitor"
+SOCKET="$XDG_RUNTIME_DIR/realman-monitor/events.sock"
+python -I -m realman_rl_simtoreal.monitoring.communication_monitor --socket "$SOCKET"
+```
+
+在部署终端使用同一个 `SOCKET`。以下是带监控的只读路径检查。现场执行仍用既有的 `ppo --execute` 启动方式和人工确认流程。
+
+```bash
+SOCKET="$XDG_RUNTIME_DIR/realman-monitor/events.sock"
+python -I scripts/deploy/grasp_real_cube.py ppo --ip "$CONTROLLER_IP" \
+  --plan-observation --monitor-socket "$SOCKET"
+```
+
+`survey`、`move`、`open`、`grasp` 和 `ppo` 均接受 `--monitor-socket`。省略参数时发布器关闭。`--validate-site` 只做原有离线校验。查看器可在部署前或运行中开启，同一路径允许重启后接收新事件，每条实际 SDK 调用仍由部署进程执行。控制线程将事件快照追加到定长队列，队列满时淘汰旧事件。发布线程负责编码和非阻塞本机数据报投递，无法投递的事件就地丢弃并计数。临时目录中的套接字由查看器持有，重启可复用同一路径。
+
+- 状态栏显示 SDK 会话最后观测到的状态与监控新鲜度。近 10 秒的调用和失败率来自收到的 SDK 事件。周期超时率使用现有反馈发布截止判断，反馈缺测另计。监控序号断档、发送丢弃和接收缓冲淘汰可能描述同一条观测缺口。
+- 时序图的实线区间来自调用或实测等待的主机单调时间。策略前向只覆盖实际推理调用。PPO Reach 和 Lift 各有自己的周期段，时序图标出的发布截止与下发窗口来自控制器现有预算。传统动作阶段的闭环周期信息显示为未获取。
+- 实时曲线以 SDK 应用层耗时为口径，包含主机及控制器处理时间。纯网络延迟未获取。实际控制周期是控制端相邻已发布样本的时间差，包含因控制缺测而跨过的周期。
+- SDK 列表的返回码和动作到位各自显示。参数和回包按有界摘要展示。PPO 对比页可切到最新策略请求或最近已有后续读回的周期，反馈、位移、到位判定及现场实物验收分别取自已有数据。
+
+查看器默认每秒刷新 8 次。可用 `--refresh-hz` 在 5～10 Hz 内调整，接收端持续排空本机套接字。

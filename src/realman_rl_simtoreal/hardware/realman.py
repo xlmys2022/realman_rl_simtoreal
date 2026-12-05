@@ -39,8 +39,8 @@ def _six(values, label):
 class RealManArm:
     """with 块管理连接。动作须显式启用、提供现场限值并逐条人工确认。"""
 
-    def __init__(self, ip, *, port=8080, timeout_ms=500, enable_motion=False, limits=None, confirm=None):
-        self._connection = RealManConnection(ip, port, timeout_ms)
+    def __init__(self, ip, *, port=8080, timeout_ms=500, enable_motion=False, limits=None, confirm=None, monitor=None):
+        self._connection = RealManConnection(ip, port, timeout_ms, monitor=monitor)
         if enable_motion is True and not isinstance(limits, MotionLimits):
             raise ValueError("启用运动需要显式提供现场 MotionLimits")
         self.ip = self._connection.ip

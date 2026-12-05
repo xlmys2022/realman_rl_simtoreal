@@ -212,6 +212,7 @@ class TransportRegressionTests(unittest.TestCase):
 
     def test_settled_segment_accepts_small_tracking_error_after_stationary_readback(self):
         transport = RealManCartesianServo.__new__(RealManCartesianServo)
+        transport._monitor = Mock()
         limits = MotionLimits((0., -.1, -.02755), (.5, .1, .2), np.eye(4), 1, .005, .01, 5.)
         transport.limits = limits
         transport._record = Mock()
@@ -231,6 +232,7 @@ class TransportRegressionTests(unittest.TestCase):
             closer = actual + [.00002, 0., 0.]
             transport._check_pending_arm(closer, 0)
         self.assertIsNone(transport._pending)
+        self.assertEqual(transport._monitor.note.call_args.args, ('arm_arrived',))
 
     def test_confirmation_keeps_the_displayed_reach_goal_and_rejects_target_changes(self):
         transport = GraspSession.__new__(GraspSession)

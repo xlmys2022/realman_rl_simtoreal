@@ -30,7 +30,7 @@ DEFAULT_REACH_CHECKPOINT = OUTPUTS / 'reach/ppo/random_start_multi_20cm_seed2027
 class RealPPOReach:
     """用现有 Reach 观测变换生成三轴请求，夹爪保持观察位开口。"""
 
-    def __init__(self, checkpoint, observation_tcp_base_m, cartesian_config):
+    def __init__(self, checkpoint, observation_tcp_base_m, cartesian_config, *, monitor=None):
         from ..rl.ppo import load_ppo
 
         self.checkpoint = Path(checkpoint).resolve()
@@ -52,6 +52,7 @@ class RealPPOReach:
         if state.get('completed_update_stage') is not True or state.get('actual_timesteps') != self.model.num_timesteps:
             raise ValueError('Reach 检查点须来自已完成的训练更新')
         self.config = cartesian_config
+        self._monitor = monitor
         # 原环境和 RealMan Base 的 XYZ 同向。将固定观察位映射到 Reach 训练原点。
         home = Kinematics(mujoco.MjModel.from_xml_path(str(DEFAULT_SCENE))).home_position
         self._observation_tcp = np.asarray(observation_tcp_base_m, dtype=float)
@@ -72,7 +73,10 @@ class RealPPOReach:
                                                  desired_goal=target + self._source_offset))
         # 沿用 SB3 ActorCriticPolicy 的 predict 语义，一次前向同时取得原值与裁剪值。
         self.model.policy.set_training_mode(False)
-        raw = deterministic_action(self.model, observation)
+        if self._monitor is None:
+            raw = deterministic_action(self.model, observation)
+        else:
+            raw = self._monitor.measure('inference', deterministic_action, self.model, observation)
         space = self.model.action_space
         action = self.model.policy.unscale_action(raw) if self.model.policy.squash_output else np.clip(raw, space.low, space.high)
         if action.shape != (3,) or not np.isfinite(action).all():
@@ -158,7 +162,7 @@ class RealVisualPolicyIO:
 class RealPPOShadow:
     """用同源编解码跑一个回合。参考和 IK 反馈由调用端实际提供。"""
 
-    def __init__(self, checkpoint, *, cycle_tolerance_s, max_skipped_cycles=0, control_period_s=None):
+    def __init__(self, checkpoint, *, cycle_tolerance_s, max_skipped_cycles=0, control_period_s=None, monitor=None):
         from ..rl.ppo_cartesian import load
         from realman_rl_simtoreal.rl.common.artifacts import cartesian_model_hashes as hashes
         from ..rl.vision_policy import VisualReachGraspNetworks, VisualReachGraspPPOPolicy
@@ -193,6 +197,7 @@ class RealPPOShadow:
         self.control_period_s = period
         self.cycle_tolerance_s = cycle_tolerance_s
         self.max_skipped_cycles = max_skipped_cycles
+        self._monitor = monitor
         from ..simulation.physics.tabletop_model import TabletopModel
 
         scene = TabletopModel(self.config)
@@ -293,7 +298,10 @@ class RealPPOShadow:
             if cycle >= self.config.max_steps:
                 self._ended = True
                 return dict(result, status='time_limit')
-            raw = deterministic_action(self.model, observation)
+            if self._monitor is None:
+                raw = deterministic_action(self.model, observation)
+            else:
+                raw = self._monitor.measure('inference', deterministic_action, self.model, observation)
             if not np.isfinite(raw).all():
                 raise ValueError('PPO 动作包含非有限值')
             action = np.clip(raw, -1., 1.).astype(np.float32)
