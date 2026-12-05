@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..utils.geometry import validate_transform
+from ..robot.geometry import validate_transform
 from . import HardwareError, HardwareTimeout
 
 

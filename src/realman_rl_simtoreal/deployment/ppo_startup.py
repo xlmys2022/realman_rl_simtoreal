@@ -5,46 +5,26 @@ from typing import Callable
 
 import numpy as np
 
-from ..hardware.realman import GripperState, RealManGripper, _MotionSnapshot
-from ..hardware.realman_config import REALMAN_TABLETOP
+from ..control.joint_path import find_observation_route, joint_edge_samples, observation_solution
+from ..hardware.gripper import JAW_IDLE_MODES, RealManGripper
+from ..hardware.realman import MotionSnapshot, require_grip_plus
 from ..hardware.safety import MotionLimits, MotionSafetyError
-from ..simulation.devices.mujoco_gripper import LINK_X, LINK_Z, MAX_WIDTH, SIGNS, width_to_angle
-from ..simulation.physics.model import initialize
-from ..simulation.runtime.observation_startup import observation_solution
-from ..simulation.runtime.tabletop import TabletopRuntime
-from .calibration import CalibrationError
-from .observation_route import find_observation_route, joint_edge_samples
-from .ppo_preflight import _require_policy_frames
+from ..hardware.workcell import WorkcellCollision
+from ..perception.calibration import CalibrationError
+from ..robot.realman_config import REALMAN_TABLETOP
+from ..robot.state import GripperState
 
 
 START_GAP_TOLERANCE_M = .001
-# 现场由中间开口张至 60 mm 后回报模式 1，是否到位仍与实测夹距一并核对。
-JAW_IDLE_MODES = (1, 2, 3)
-
-
-def empty_workcell(config):
-    scene = TabletopRuntime(config)
-    scene.data = initialize(scene.model)
-    # 台面及臂爪几何来自实测装配。场景中的虚拟方块不参与路径保护。
-    scene.data.qpos[scene.object_qadr:scene.object_qadr + 2] = (10., 10.)
-    return scene
 
 
 def validate_observation_setup(policy, site, *, require_zero_path=False):
-    scene = empty_workcell(policy.config)
+    scene = WorkcellCollision(policy.config)
     table_z = scene.table_height - scene.base_position[2]
     if not np.isclose(table_z, site.geometry.table_z_base_m, atol=.001, rtol=0):
         raise MotionSafetyError('准备路径的模型台面高度与现场基准不符')
-    _set_jaw_geometry(scene, policy.config.initial_width)
+    scene.set_jaw_width(policy.config.initial_width)
     return scene, observation_solution(scene, require_zero_path=require_zero_path)[0]
-
-
-def _set_jaw_geometry(scene, width):
-    # 张满的实测净距超出仿真执行器行程。这里只按同一四连杆几何放置静态碰撞体。
-    angle = (width_to_angle(width) if width <= MAX_WIDTH else np.arctan2(LINK_X, LINK_Z)
-             + np.arcsin((width / 2 - LINK_X) / np.hypot(LINK_X, LINK_Z)))
-    for name, sign in SIGNS.items():
-        scene.data.qpos[scene.model.joint(name).qposadr[0]] = sign * angle
 
 
 def _require_empty_jaw(gripper, site):
@@ -66,7 +46,7 @@ def _startup_jaw_widths(jaw, gaps, site):
 def _require_jaw_sweep(scene, joints, low, high):
     samples = max(2, int(np.ceil((high - low) / .005)) + 1)
     for width in np.linspace(low, high, samples):
-        _set_jaw_geometry(scene, width)
+        scene.set_jaw_width(width)
         if not scene.reference_is_safe(joints, held=False)[0]:
             raise MotionSafetyError('夹爪开合范围触发工位碰撞预检')
 
@@ -83,8 +63,8 @@ def _jaw_at_gap(jaw, gaps, width, direction):
 
 def release_ppo_jaw_at_table(policy, site, arm, gaps, *, workcell):
     """经用户确认，将夹持高度上停稳的夹爪打开到观察起始夹距。"""
-    _require_policy_frames(arm)
-    start = arm._motion_snapshot()
+    require_grip_plus(arm)
+    start = arm.motion_snapshot()
     if (start.tcp[2] > site.geometry.grasp_tcp_z_base_m + .001
             or not np.allclose(start.rotation, policy.start_rotation_base, atol=.005, rtol=0)):
         raise MotionSafetyError('原位张开需要停在工位夹持高度和抓取腕姿')
@@ -105,14 +85,14 @@ def release_ppo_jaw_at_table(policy, site, arm, gaps, *, workcell):
     def released(state):
         return abs(state.force_g) < site.gripper.held_force_g[0] and _jaw_at_gap(state, gaps, width, 'opening')
 
-    arm._require_same_start(start, arm._motion_snapshot())
+    arm.require_same_start(start, arm.motion_snapshot())
     return gripper.prepare_position(gaps.command_for_gap(width, 'opening'), reached=released)
 
 
 @dataclass(frozen=True)
 class ObservationApproach:
     mode: str
-    start: _MotionSnapshot
+    start: MotionSnapshot
     jaw: GripperState
     waypoints_deg: tuple[np.ndarray, ...]
     motion: MotionLimits
@@ -130,8 +110,8 @@ class ObservationApproach:
 
 def plan_ppo_start(policy, site, arm, gaps, *, workcell, motion=None, from_zero=False, resume_zero=False):
     """只读测量当前停点，优先直达，可绕过工位中已建模的障碍。"""
-    _require_policy_frames(arm)
-    start = arm._motion_snapshot(check_workspace=False)
+    require_grip_plus(arm)
+    start = arm.motion_snapshot(check_workspace=False)
     if motion is not None:
         motion = replace(motion, max_speed_pct=min(motion.max_speed_pct, 2),
                          max_linear_speed_m_s=min(motion.max_linear_speed_m_s, .10))
@@ -171,7 +151,7 @@ def plan_ppo_start(policy, site, arm, gaps, *, workcell, motion=None, from_zero=
                 if np.any(tcp < motion.workspace_min_m) or np.any(tcp > motion.workspace_max_m):
                     return False
         for width in jaw_widths:
-            _set_jaw_geometry(scene, width)
+            scene.set_jaw_width(width)
             if any(not scene.reference_is_safe(sample, held=False)[0] for sample in samples):
                 return False
         return True
@@ -225,13 +205,13 @@ def prepare_ppo_start(policy, site, arm, gaps, plan, *, action='prepare_observat
             raise MotionSafetyError('当前关节段重新预检时触发工位几何保护')
 
     with arm.motion_limits(plan.motion):
-        snapshot = arm._motion_snapshot()
-        arm._require_same_start(plan.start, snapshot)
+        snapshot = arm.motion_snapshot()
+        arm.require_same_start(plan.start, snapshot)
         verify_jaw()
         if plan.waypoints_deg:
             arm.move_joint_path(plan.waypoints_deg, speed_pct=plan.motion.max_speed_pct, action=action,
                                 preflight=verify_segment, interlock=verify_jaw, record=record)
-        observation = arm._motion_snapshot()
+        observation = arm.motion_snapshot()
         if (np.linalg.norm(observation.tcp - target) > .001
                 or not np.allclose(observation.rotation, wrist, atol=.005, rtol=0)):
             raise MotionSafetyError('传统启动结束时实测 TCP 未达到固定观察位')

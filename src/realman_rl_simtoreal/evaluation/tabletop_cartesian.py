@@ -3,12 +3,14 @@ from dataclasses import replace
 
 import numpy as np
 from ..utils.artifacts import file_sha256
+from ..rl.common.artifacts import cartesian_model_hashes, cartesian_provenance, optimizer_state_hash, optimizer_steps
+from ..rl.common.inference import deterministic_action
 from ..envs.factory import make_tabletop_cartesian_env as TabletopEnv
-from ..envs.grasp.tabletop_cartesian_env import action_contract
+from ..tasks.grasp.tabletop_policy_io import action_contract
 from ..tasks.grasp.tabletop_policy_io import vision_contract
 from ..tasks.grasp.tabletop_cartesian import CartesianTabletopConfig as Config
-from ..simulation.runtime.observation_presets import startup_contract
-from ..simulation.physics.grasp_metrics import CONTACT_MEASUREMENT
+from ..robot.observation_poses import startup_contract
+from ..robot.gripper import CONTACT_MEASUREMENT
 from ..tasks.grasp.tabletop_cartesian_reward import REWARD
 
 
@@ -181,3 +183,15 @@ def evaluate(predict,config,seeds,*,action_shape,full=False,tick=None,environmen
         if env.config.scene_profile != saved.scene_profile:
             result['action_contract_changed']=action_contract(env.config)!=action_contract(saved)
     return result
+
+
+def evaluate_ppo(model,config,seeds,*,full=False,tick=None,environment=None,observation_pose=None,object_radius=None,
+             scene_profile=None,hand_eye_file=None,detailed_metrics=False,compact=False):
+    """Keep the PPO API and JSON contract while sharing task evaluation."""
+    def fingerprint():
+        return (cartesian_model_hashes(model),model.num_timesteps,model._n_updates,optimizer_steps(model),optimizer_state_hash(model))
+    return evaluate(lambda obs:deterministic_action(model,obs),config,seeds,
+        action_shape=model.action_space.shape,full=full,tick=tick,environment=environment,
+        observation_pose=observation_pose,object_radius=object_radius,
+        scene_profile=scene_profile,hand_eye_file=hand_eye_file,detailed_metrics=detailed_metrics,compact=compact,
+        state_fingerprint=fingerprint,sources=cartesian_provenance,algorithm='PPO')

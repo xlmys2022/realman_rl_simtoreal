@@ -1,7 +1,7 @@
 """局部夹取与抬升的传统分段控制器，供演示、抓取评估基线和物理对照使用。"""
 import numpy as np
 
-from ..devices.mujoco_gripper import MAX_WIDTH, angle_to_width, width_to_angle
+from ...robot.gripper import MAX_WIDTH, angle_to_width, width_to_angle
 
 
 class GraspLiftController:

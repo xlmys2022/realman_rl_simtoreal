@@ -15,7 +15,7 @@ try:
     import mujoco
     from stable_baselines3.common.torch_layers import CombinedExtractor
     from stable_baselines3.sac.policies import Actor
-    from realman_rl_simtoreal.imitation import bc as bc
+    from experiments.legacy import bc
     from realman_rl_simtoreal.evaluation.baselines import rule_action
     from realman_rl_simtoreal.tasks.reach.config import ENV_CONFIG
     from realman_rl_simtoreal.rl.common.env_factory import training_env
@@ -197,7 +197,9 @@ class Block(importlib.abc.MetaPathFinder):
         if 'Robotic_Arm' in fullname or '.vendor' in fullname:
             raise AssertionError('Vendor SDK must not load')
 sys.meta_path.insert(0, Block())
-from realman_rl_simtoreal.imitation.bc import collect_demonstrations
+from runpy import run_path
+from realman_rl_simtoreal.paths import EXPERIMENTS
+collect_demonstrations = run_path(str(EXPERIMENTS/'legacy/bc.py'))['collect_demonstrations']
 data, meta=collect_demonstrations([31000],[31001])
 assert len(data['action']) > 0
 """

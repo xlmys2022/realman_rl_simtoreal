@@ -6,10 +6,11 @@ from time import monotonic
 import numpy as np
 
 from ..hardware import HardwareError
-from ..hardware.realman_config import REALMAN_TABLETOP
+from ..hardware.realman import require_grip_plus
+from ..robot.realman_config import REALMAN_TABLETOP
 from ..tasks.grasp.tabletop_policy_io import make_visual_tracker, vision_contract
 from .real_grasp import inspect_grasp_observation
-from .vision import RealCubeLocalizer
+from ..perception.localization import RealCubeLocalizer
 
 
 def validate_ppo_site(policy, site, calibration):
@@ -22,21 +23,6 @@ def validate_ppo_site(policy, site, calibration):
     site.motion.require_in_workspace(policy.start_tcp_base_m, "PPO 观察位")
     if site.geometry.closing_axis_tcp != REALMAN_TABLETOP.gripper_closing_axis_tcp:
         raise ValueError("现场夹紧轴与迁移场景不一致")
-
-
-def _require_policy_frames(arm):
-    frames = arm.read_frames()
-    # 分段动作允许 Arm_Tip；策略固定观测和反馈契约要求实际 Grip_plus。
-    expected = {"work": ("Base", [0.] * 6),
-                "tool": (REALMAN_TABLETOP.tcp_name, [0., 0., REALMAN_TABLETOP.flange_tcp_m, 0., 0., 0.])}
-    for key, (name, pose) in expected.items():
-        frame = frames.get(key, {})
-        if not isinstance(frame, dict):
-            raise HardwareError("控制器活动坐标系回包无效")
-        value = np.asarray(frame.get("pose"), dtype=float)
-        if frame.get("name") != name or value.shape != (6,) or not np.allclose(value, pose, atol=1e-6, rtol=0):
-            raise HardwareError("PPO 预检需要控制器 Base 工作系和实测 Grip_plus 工具系")
-    return frames
 
 
 def require_policy_camera(camera):
@@ -173,13 +159,13 @@ def assess_policy_waypoints(site, regions, center, *, lift_height_m=None):
 
 def collect_ppo_preflight(policy, site, calibration, arm, gripper, camera, *, warm_up):
     """只读取现场交接状态。"""
-    _require_policy_frames(arm)
+    require_grip_plus(arm)
     arm.check_motion_ready()
     gripper.verify_ready(gripper.read_state())
     require_policy_camera(camera)
     warm_up(camera)
     estimate, tracker = capture_policy_target(policy.config, site, calibration, arm, camera)
-    frames = _require_policy_frames(arm)
+    frames = require_grip_plus(arm)
     state = arm.check_motion_ready()
     collision_stage = arm.read_collision_stage()
     jaw = gripper.verify_ready(gripper.read_state())

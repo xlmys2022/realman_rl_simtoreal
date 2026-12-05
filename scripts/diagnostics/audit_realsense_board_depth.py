@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 import pyrealsense2 as rs
 
-from realman_rl_simtoreal.deployment.z_reference import BoardReference, board_corners, board_pose
+from realman_rl_simtoreal.perception.z_reference import BoardReference, board_corners, board_pose
 
 
 def extrinsic(a, b):

@@ -2,15 +2,16 @@
 import copy
 import numpy as np
 from .tabletop_cartesian_env import TabletopCartesianEnv
-from ...hardware.realman_config import REALMAN_TABLETOP
+from ...robot.realman_config import REALMAN_TABLETOP
 from ...simulation.devices.mujoco_rgbd_camera import MujocoRgbdCamera
+from ...robot.state import CartesianFeedback
 from ...tasks.grasp.tabletop_policy_io import (
-    VISION_CONTRACT, VisualPolicyObserver, VisualPolicyProprioception, advance_visual_observation,
+    VISION_CONTRACT, VisualPolicyObserver, advance_visual_observation,
     encode_visual_observation,
     make_visual_tracker, vision_contract, visual_grip_and_hold,
 )
 from ...tasks.grasp.tabletop_cartesian_reward import calculate
-from ...simulation.runtime.observation_presets import REALMAN_TRANSFER_PROFILE
+from ...robot.observation_poses import REALMAN_TRANSFER_PROFILE
 
 
 class VisionTabletopCartesianEnv(TabletopCartesianEnv):
@@ -57,7 +58,7 @@ class VisionTabletopCartesianEnv(TabletopCartesianEnv):
         base_position,base_rotation=self.camera.base_pose()
         tcp_world,_=robot.tcp_pose()
         gripper=robot.get_gripper_state()
-        sample=VisualPolicyProprioception(timestamp_s=now,tcp_base_m=base_rotation.T@(tcp_world-base_position),
+        sample=CartesianFeedback(timestamp_s=now,tcp_base_m=base_rotation.T@(tcp_world-base_position),
             tcp_velocity_base_m_s=base_rotation.T@robot.tcp_velocity(),gripper_width_m=gripper['width_m'],
             gripper_width_velocity_m_s=gripper['velocity_m_s'],jaw_reference_m=self._jaw_reference,
             tcp_reference_base_m=base_rotation.T@(self.controller.reference-base_position),

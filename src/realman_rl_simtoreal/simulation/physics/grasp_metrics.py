@@ -2,8 +2,6 @@
 import numpy as np
 import mujoco
 
-CONTACT_MEASUREMENT = 'inward_pad_normal_projection_v1'
-
 
 def inward_normal(contact, normal_force, target_geom, inward_axis):
     """按目标几何体在接触对中的次序定向，再取沿夹指内向轴的正向法向分量（N）。"""

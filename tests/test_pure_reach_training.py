@@ -168,7 +168,7 @@ AVAILABLE=importlib.util.find_spec('stable_baselines3') is not None
 class ProcessedReachObservationTests(unittest.TestCase):
     def test_sb3_processed_goal_reward_contract(self):
         from stable_baselines3.common.env_checker import check_env as sb3_check
-        from realman_rl_simtoreal.rl.common.observation import ScaledReachObservation
+        from realman_rl_simtoreal.envs.reach.wrappers import ScaledReachObservation
         with ScaledReachObservation(ReachEnv(reward_mode='reach_shaped_v1')) as env:
             sb3_check(env,warn=True)
 

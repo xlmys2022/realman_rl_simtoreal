@@ -3,7 +3,7 @@
 from argparse import BooleanOptionalAction
 from pathlib import Path
 
-from ...simulation.runtime.observation_presets import SCENE_PROFILES
+from ...robot.observation_poses import SCENE_PROFILES
 
 
 def add_installation_arguments(setup, train, evaluate, render):

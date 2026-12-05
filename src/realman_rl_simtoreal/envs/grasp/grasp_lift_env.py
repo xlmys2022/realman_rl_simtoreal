@@ -9,8 +9,9 @@ import numpy as np
 
 from ...simulation.physics.joint_control import advance_synchronized_cycle, validate_target
 from ...simulation.physics.grasp_contact import load_experiment, ContactRecorder
-from ...simulation.devices.mujoco_gripper import Gripper, SIGNS, MAX_WIDTH, width_to_angle
-from ...simulation.motion.kinematics import Kinematics, rotation_vector
+from ...simulation.devices.mujoco_gripper import Gripper
+from ...robot.gripper import SIGNS, MAX_WIDTH, width_to_angle
+from ...control.kinematics import Kinematics, rotation_vector
 from ...tasks.grasp.lift import GRASP_LIFT_CONFIG, REWARD, potential, shaped_reward
 
 

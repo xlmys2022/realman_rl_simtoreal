@@ -1,5 +1,6 @@
 """使用模拟 SDK 回包验证 RML63II-6FB 默认只读与运动保护。"""
 
+from contextlib import ExitStack
 from ctypes import Structure, c_int
 from dataclasses import replace
 from types import SimpleNamespace
@@ -9,8 +10,10 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from realman_rl_simtoreal.hardware import HardwareError, HardwareTimeout
-from realman_rl_simtoreal.hardware.realman import RealManArm, RealManGripper
-from realman_rl_simtoreal.hardware.realman_config import REALMAN_HARDWARE
+from realman_rl_simtoreal.hardware.cartesian_servo import RealManCartesianServo
+from realman_rl_simtoreal.hardware.gripper import RealManGripper
+from realman_rl_simtoreal.hardware.realman import RealManArm
+from realman_rl_simtoreal.robot.realman_config import REALMAN_HARDWARE
 from realman_rl_simtoreal.hardware.safety import GripperLimits, GripperOpeningLimits, MotionLimits, MotionSafetyError
 
 
@@ -58,7 +61,7 @@ class ArmTests(unittest.TestCase):
 
         sdk = SimpleNamespace(RoboticArm=Mock(return_value=self.client), rm_robot_info_t=RobotInfo,
                               rm_get_robot_info=identify, rm_force_type_e=SimpleNamespace(RM_MODEL_RM_ISF_E=3))
-        sdk_patch = patch("realman_rl_simtoreal.hardware.realman._load_sdk", return_value=sdk)
+        sdk_patch = patch("realman_rl_simtoreal.hardware.sdk._load_sdk", return_value=sdk)
         sdk_patch.start()
         self.addCleanup(sdk_patch.stop)
 
@@ -117,6 +120,73 @@ class ArmTests(unittest.TestCase):
             arm.read_state()
         self.client.rm_set_arm_stop.assert_not_called()
         self.client.rm_delete_robot_arm.assert_called_once()
+
+    def test_cartesian_cycle_serializes_devices_and_never_resends_an_ambiguous_move(self):
+        origin = np.array([-.017, 0., 1.1892])
+        self.client.rm_get_current_tool_frame.return_value = (0, {'name': 'Grip_plus', 'pose': [0., 0., .1, 0., 0., 0.]})
+        self.client.rm_get_current_arm_state.return_value[1]['pose'] = [*origin, 0., 0., 0.]
+        self.client.rm_set_gripper_position.return_value = 0
+        model = SimpleNamespace(
+            table_height=0., base_position=np.zeros(3), segment_rejection=lambda *_: None,
+            kinematics=SimpleNamespace(fk=lambda _: (origin, np.eye(3)),
+                                       solve_ik=lambda *args, **kwargs: SimpleNamespace(success=True, q=np.zeros(6))),
+        )
+        gaps = SimpleNamespace(path='fixture', opening_uses_closing=False,
+                               gap_from_feedback=lambda *_: .06, command_for_gap=lambda *_: 400,
+                               gap_from_command=lambda *_: .058)
+        for ack in (0, -2):
+            with self.subTest(ack=ack), ExitStack() as stack:
+                self.client.reset_mock()
+                self.client.rm_movel.return_value = ack
+                clock = [1.]
+
+                def wait(seconds):
+                    clock[0] += seconds
+
+                def query(method):
+                    clock[0] += .002
+                    return method.return_value
+
+                for module in ('realman', 'gripper', 'communication', 'cartesian_servo'):
+                    stack.enter_context(patch(f'realman_rl_simtoreal.hardware.{module}.monotonic', lambda: clock[0]))
+                stack.enter_context(patch('realman_rl_simtoreal.hardware.communication.sleep', wait))
+                for name in ('rm_get_current_arm_state', 'rm_get_gripper_state', 'rm_get_arm_current_trajectory'):
+                    method = getattr(self.client, name)
+                    method.side_effect = lambda call=method: query(call)
+
+                record = Mock()
+                arm = stack.enter_context(self.arm(motion=True))
+                servo = RealManCartesianServo(
+                    arm, self.limits, self.gripper_limits, 3, gaps, model, table_z_m=0.,
+                    period_s=.1, tolerance_s=.02, max_skipped_cycles=1, reference_period_s=.05,
+                    request_speed_m_s=.005, joint_step_rad=.01, initial_width_m=.06,
+                    initial_gap_tolerance_m=.001, jaw_margin_m=.001, jaw_step_m=.003, record=record,
+                )
+                live = arm.motion_snapshot()
+                servo.preflight(live)
+                sample, _, _ = servo.read_initial(live)
+                servo.start_clock(sample)
+                self.client.mock_calls.clear()
+                target = origin + [.00009, 0., 0.]
+                request = dict(cycle=0, scheduled_s=sample.timestamp_s, tcp_candidate_base_m=target, jaw_target_m=.058)
+                if ack == 0:
+                    feedback = servo.advance(**request)
+                    np.testing.assert_array_equal(feedback.tcp_reference_base_m, target)
+                    np.testing.assert_allclose(feedback.tcp_base_m, origin, atol=1e-12)
+                    sdk_calls = [call[0] for call in self.client.mock_calls]
+                    self.assertEqual(sdk_calls[:5], ['rm_movel', 'rm_set_gripper_position',
+                        'rm_get_current_arm_state', 'rm_get_gripper_state', 'rm_get_arm_current_trajectory'])
+                    self.client.rm_set_gripper_position.assert_called_once_with(400, False, 1)
+                    feedback_row = record.call_args.kwargs
+                    self.assertEqual(feedback_row['cycle'], 1)
+                    self.assertEqual(feedback_row['tcp_delta_base_m'], [0., 0., 0.])
+                else:
+                    with self.assertRaises(HardwareTimeout):
+                        servo.advance(**request)
+                    servo.stop_and_hold('test_fault', fault=True)
+                    self.client.rm_set_arm_stop.assert_called_once_with()
+                    self.client.rm_set_gripper_position.assert_not_called()
+                self.client.rm_movel.assert_called_once_with([*target, 0., 0., 0.], 3, 0, 0, 0)
 
     def test_enabling_motion_requires_site_limits(self):
         with self.assertRaisesRegex(ValueError, "MotionLimits"):

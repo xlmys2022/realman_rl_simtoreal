@@ -8,10 +8,10 @@ import numpy as np
 
 os.environ.setdefault('MUJOCO_GL', 'egl')
 
-from realman_rl_simtoreal.deployment.ppo_shadow import DEFAULT_PPO_CHECKPOINT, RealPPOShadow
+from realman_rl_simtoreal.deployment.policies import DEFAULT_PPO_CHECKPOINT, RealPPOShadow
 from realman_rl_simtoreal.envs.factory import make_tabletop_cartesian_env
-from realman_rl_simtoreal.rl.ppo_cartesian import deterministic_action
-from realman_rl_simtoreal.tasks.grasp.tabletop_policy_io import VisualPolicyProprioception
+from realman_rl_simtoreal.rl.common.inference import deterministic_action
+from realman_rl_simtoreal.robot.state import CartesianFeedback
 
 
 @unittest.skipUnless(DEFAULT_PPO_CHECKPOINT.is_file(), '需要本机实测迁移检查点')
@@ -31,7 +31,7 @@ class DeployableCheckpointTests(unittest.TestCase):
         robot = self.env.robot
         origin, rotation = self.env.camera.base_pose()
         gripper = robot.get_gripper_state()
-        return VisualPolicyProprioception(
+        return CartesianFeedback(
             robot.data.time, rotation.T @ (robot.tcp_pose()[0] - origin), rotation.T @ robot.tcp_velocity(),
             gripper['width_m'], gripper['velocity_m_s'], self.env._jaw_reference,
             rotation.T @ (self.env.controller.reference - origin), self.env.controller.last_fraction,

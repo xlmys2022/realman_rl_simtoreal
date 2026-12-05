@@ -13,11 +13,11 @@ import numpy as np
 import torch
 
 from realman_rl_simtoreal.paths import PROJECT_ROOT
-from realman_rl_simtoreal.envs.grasp.tabletop_pick_env import TabletopPickEnv
-from realman_rl_simtoreal.rl.ppo_tabletop import (
+from experiments.legacy.tabletop_pick_env import TabletopPickEnv
+from experiments.legacy.tabletop_joint_ppo import (
     PPOTabletopEnv,ENCODING,REWARD,encode,environment_config,potential,
     load_checkpoint,evaluate_model,make_training_env)
-from realman_rl_simtoreal.rl.ppo_grasp import parameter_hashes,optimizer_steps
+from experiments.legacy.grasp_lift_ppo import parameter_hashes,optimizer_steps
 
 
 class TabletopPhysics(unittest.TestCase):
@@ -252,7 +252,7 @@ class TabletopPPO(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.directory=tempfile.TemporaryDirectory();cls.folder=Path(cls.directory.name)/'run'
-        spec=importlib.util.spec_from_file_location('train_tabletop',PROJECT_ROOT/'scripts/train/train_ppo_tabletop.py')
+        spec=importlib.util.spec_from_file_location('train_tabletop',PROJECT_ROOT/'experiments/legacy/train_ppo_tabletop.py')
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
         args=SimpleNamespace(seed=2027,timesteps=64,n_envs=1,n_steps=32,batch_size=16,epochs=1,
             learning_rate=.0003,joint_std=.1,gripper_std=.3,gripper_mean=0.,init_model=None,
@@ -292,7 +292,7 @@ class TabletopPPO(unittest.TestCase):
             np.testing.assert_array_equal(np.clip(row['raw_action'],self.model.action_space.low,self.model.action_space.high),row['action'])
 
     def test_incompatible_contracts_are_rejected(self):
-        from realman_rl_simtoreal.rl.ppo_tabletop import validate_model
+        from experiments.legacy.tabletop_joint_ppo import validate_model
         cfg=copy.deepcopy(self.config);cfg['encoding']=dict(ENCODING,name='other')
         with self.assertRaises(ValueError):validate_model(self.model,cfg)
 

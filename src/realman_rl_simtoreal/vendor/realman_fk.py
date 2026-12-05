@@ -10,8 +10,8 @@ import hashlib
 
 import numpy as np
 
-from ..hardware.realman_config import REALMAN_HARDWARE
-from ..utils.geometry import euler_matrix
+from ..robot.realman_config import REALMAN_HARDWARE
+from ..robot.geometry import euler_matrix
 
 MODELS = {"II": "RM_MODEL_RM_63_II_E", "III": "RM_MODEL_RM_63_III_E"}
 SENSORS = {name: f"RM_MODEL_RM_{name}_E" for name in ("B", "ZF", "SF", "ISF", "BV", "ISFV")}

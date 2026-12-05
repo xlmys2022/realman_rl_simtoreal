@@ -9,25 +9,29 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from realman_rl_simtoreal.deployment.calibration import load_calibration
+from realman_rl_simtoreal.perception.calibration import load_calibration
 from realman_rl_simtoreal.deployment.grasp_config import grasp_site, read_site
-from realman_rl_simtoreal.deployment.ppo_grasp import PPOPlanarWorkspace, combined_ppo_site
+from dataclasses import replace
+
+from realman_rl_simtoreal.deployment.grasp_config import combined_ppo_site
+from realman_rl_simtoreal.hardware.cartesian_servo import PlanarWorkspace
 from realman_rl_simtoreal.deployment.ppo_preflight import (
     assess_policy_waypoints, collect_ppo_preflight, validate_ppo_site,
 )
-from realman_rl_simtoreal.deployment.vision import StationaryCube
+from realman_rl_simtoreal.perception.localization import StationaryCube
 from realman_rl_simtoreal.hardware import HardwareError
-from realman_rl_simtoreal.hardware.realman import GripperState, RealManGripper
-from realman_rl_simtoreal.hardware.realman_config import REALMAN_TABLETOP
+from realman_rl_simtoreal.robot.state import GripperState
+from realman_rl_simtoreal.hardware.gripper import RealManGripper
+from realman_rl_simtoreal.robot.realman_config import REALMAN_TABLETOP
 from realman_rl_simtoreal.paths import PROJECT_ROOT
-from realman_rl_simtoreal.simulation.runtime.observation_presets import REALMAN_TRANSFER_OBSERVATION
+from realman_rl_simtoreal.robot.observation_poses import REALMAN_TRANSFER_OBSERVATION
 from realman_rl_simtoreal.tasks.grasp.tabletop_cartesian import CartesianTabletopConfig
 
 
 class PPOPreflightTests(unittest.TestCase):
     def setUp(self):
         self.calibration = load_calibration()
-        self.site = grasp_site(read_site(PROJECT_ROOT / "assets/calibration/realman"
+        self.site = grasp_site(read_site(PROJECT_ROOT / "configs/realman/workcell"
                                         / "grasp_site.onsite_pregrasp_20261127.json"),
                                self.calibration, until="open")
         config = CartesianTabletopConfig(scene_profile="realman_transfer", vision_initial_only=True,
@@ -96,7 +100,7 @@ class PPOPreflightTests(unittest.TestCase):
         self.arm.check_motion_ready.assert_not_called()
 
     def test_waypoints_report_real_low_workcell_limits_in_base_millimetres(self):
-        grasp = grasp_site(read_site(PROJECT_ROOT / "assets/calibration/realman"
+        grasp = grasp_site(read_site(PROJECT_ROOT / "configs/realman/workcell"
                                      / "grasp_site.onsite_grasp_lift_20261127.json"), self.calibration)
         regions = (self.site.motion, grasp.motion)
         targets, rejected = assess_policy_waypoints(grasp, regions, (.32851528, -.02756966, -.02834547),
@@ -112,11 +116,11 @@ class PPOPreflightTests(unittest.TestCase):
         self.assertEqual(rejected, [])
 
     def test_ppo_workspace_admits_the_real_handoff_and_bounds_the_disk(self):
-        low = grasp_site(read_site(PROJECT_ROOT / "assets/calibration/realman"
+        low = grasp_site(read_site(PROJECT_ROOT / "configs/realman/workcell"
                                    / "grasp_site.onsite_grasp_lift_20261127.json"), self.calibration)
         merged = combined_ppo_site(low, self.site)
-        disk = PPOPlanarWorkspace(tuple(self.policy.config.object_xy))
-        site = disk.apply(merged)
+        disk = PlanarWorkspace(tuple(self.policy.config.object_xy), .020)
+        site = replace(merged, motion=disk.enclose(merged.motion))
         for key in ("workspace_min_m", "workspace_max_m"):
             self.assertEqual(getattr(site.motion, key)[2], getattr(merged.motion, key)[2])
         self.assertEqual(site.motion.max_linear_speed_m_s, merged.motion.max_linear_speed_m_s)
@@ -131,7 +135,7 @@ class PPOPreflightTests(unittest.TestCase):
         self.assertEqual(bounded[2], diagonal_edge[2])
 
     def test_execute_requires_measured_gripper_calibration(self):
-        main = run_path(str(PROJECT_ROOT / "scripts/demos/grasp_real_cube.py"))["main"]
+        main = run_path(str(PROJECT_ROOT / "scripts/deploy/grasp_real_cube.py"))["main"]
         with patch.dict(main.__globals__, {"RealManArm": Mock()}) as namespace, redirect_stderr(io.StringIO()) as stderr:
             with self.assertRaises(SystemExit) as result:
                 main(["ppo", "--site", "not-a-real-file", "--execute"])

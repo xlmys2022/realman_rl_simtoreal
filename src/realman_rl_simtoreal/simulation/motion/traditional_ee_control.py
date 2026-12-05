@@ -4,7 +4,7 @@ import mujoco
 import numpy as np
 
 from ..physics import joint_control as control
-from .kinematics import rotation_vector
+from ...control.kinematics import rotation_vector
 
 MAX_TRANSLATION = 0.010
 MAX_ACTUAL_POSITION_ERROR = 0.005

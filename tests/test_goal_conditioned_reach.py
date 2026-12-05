@@ -101,7 +101,7 @@ class AxisEnvironmentTests(unittest.TestCase):
                 with self.assertRaises(ValueError):env.reset(options=option)
 
     def test_official_gym_checker_pair_and_33d_preprocessing(self):
-        from realman_rl_simtoreal.rl.common.observation import ReachTransform,features
+        from realman_rl_simtoreal.tasks.reach.observation import ReachTransform,features
         with ReachEnv(**config()) as env:
             check_env(env,skip_render_check=True)
             transform=ReachTransform.from_env(env)
@@ -166,7 +166,8 @@ assert s['completed_rollout_updates']==1 and s['actual_timesteps']==512
             for key in b.files:self.assertTrue(np.isfinite(b[key]).all())
 
     def test_enumerated_targets_not_random_seed_repeats_and_per_goal_motion(self):
-        from realman_rl_simtoreal.rl.ppo import load_ppo,evaluate_ppo,parameter_hashes
+        from realman_rl_simtoreal.rl.ppo import load_ppo, parameter_hashes
+        from realman_rl_simtoreal.evaluation.reach import evaluate_ppo
         model,t,_=load_ppo(self.folder/'final/model.zip');before=parameter_hashes(model)
         result=evaluate_ppo(model,t,dict(config(),max_episode_steps=2),[123,123])
         self.assertEqual([e['goal_index'] for e in result['episodes']],[0,1])
@@ -205,7 +206,7 @@ assert s['completed_rollout_updates']==1 and s['actual_timesteps']==512
         self.assertEqual(result['curves']['goal/-X/success'],[[e['step'],float(e['per_goal']['-X']['success'])] for e in evaluations])
 
     def test_frozen_sensitivity_probe_uses_only_consistent_reset_observations(self):
-        probe=module('scripts/diagnostics/probe_ppo_goals.py')
+        probe=module('experiments/legacy/probe_ppo_goals.py')
         r=probe.probe(self.folder/'final/model.zip',task='axis_six_reach',distance_mm=3)
         self.assertEqual(r['changed_feature_indices'],[3,4,5,21,22,23]);self.assertTrue(r['physical_state_identical'])
         self.assertTrue(r['parameters_unchanged']);self.assertEqual(len(r['rows']),6)

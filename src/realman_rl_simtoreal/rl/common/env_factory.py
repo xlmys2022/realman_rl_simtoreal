@@ -3,7 +3,7 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecCheckNan
 
 from ...envs.factory import make_reach_env
-from .observation import ScaledReachObservation
+from realman_rl_simtoreal.envs.reach.wrappers import ScaledReachObservation
 
 
 def training_env(config, monitor_file=None):

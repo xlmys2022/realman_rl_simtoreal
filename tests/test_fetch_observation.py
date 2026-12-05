@@ -22,10 +22,8 @@ from gymnasium.utils.env_checker import check_env
 from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
 from realman_rl_simtoreal.paths import PROJECT_ROOT
 from realman_rl_simtoreal.tasks.reach.config import ENV_CONFIG, task_environment
-from realman_rl_simtoreal.rl.common.observation import (
-    FEATURE_KEYS, ReachTransform, ScaledReachObservation, features,
-    observation_metadata, checkpoint_transform,
-)
+from realman_rl_simtoreal.tasks.reach.observation import FEATURE_KEYS, ReachTransform, features, observation_metadata, checkpoint_transform
+from realman_rl_simtoreal.envs.reach.wrappers import ScaledReachObservation
 
 
 def script(path):
@@ -236,7 +234,7 @@ class ObservationPhysicsTests(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec('stable_baselines3'), 'Optional SB3 absent')
 class ObservationPolicyTests(unittest.TestCase):
     def test_ppo_defaults_to_relative_feedback_for_varying_targets(self):
-        from realman_rl_simtoreal.rl.ppo import environment_config
+        from realman_rl_simtoreal.tasks.reach.config import ppo_environment_config as environment_config
         for task in ('axis_pair_reach', 'easy_random_reach', 'random_reach'):
             config = environment_config(task)
             self.assertEqual(config['observation_mode'], 'goal_relative_v1')
@@ -336,7 +334,7 @@ class ObservationPolicyTests(unittest.TestCase):
     def test_legacy_only_consumers_refuse_new_mode_clearly(self):
         from realman_rl_simtoreal.evaluation.baselines import rule_action
         from realman_rl_simtoreal.evaluation.reach import evaluate
-        from realman_rl_simtoreal.imitation.bc import collect_demonstrations, evaluate_policy, BCPolicy, BCNetwork
+        from experiments.legacy.bc import collect_demonstrations, evaluate_policy, BCPolicy, BCNetwork
         config = dict(observation_mode='fetch_like_v1')
         with ReachEnv(**config) as env:
             obs, _ = env.reset()
@@ -467,7 +465,7 @@ class FetchPPOSmokeTests(unittest.TestCase):
         result = json.loads(target.read_text())
         self.assertEqual(result['features_dim'], 12);self.assertTrue(result['parameters_unchanged'])
         self.assertEqual(set(result['per_goal']), {'+X', '-X'})
-        probe = script('scripts/diagnostics/probe_ppo_goals.py').probe(self.folder/'final/model.zip')
+        probe = script('experiments/legacy/probe_ppo_goals.py').probe(self.folder/'final/model.zip')
         self.assertEqual(probe['features_dim'], 12)
         self.assertEqual(probe['changed_feature_indices'], [3])
         self.assertEqual(probe['expected_goal_features'], dict(desired_goal=[3, 4, 5]))

@@ -95,7 +95,7 @@ print(json.dumps(result['timing']))
         import torch
         from stable_baselines3.common.policies import MultiInputActorCriticPolicy
         from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
-        from realman_rl_simtoreal.rl.common.observation import ReachTransform
+        from realman_rl_simtoreal.tasks.reach.observation import ReachTransform
         self.assertIsInstance(self.model.policy,MultiInputActorCriticPolicy)
         self.assertEqual(self.model.policy.features_extractor.features_dim,33)
         self.assertEqual(list(self.model.observation_space.spaces),['achieved_goal','desired_goal','observation'])
@@ -183,7 +183,8 @@ print(json.dumps(result['timing']))
 
     def test_independent_evaluation_does_not_update_network_or_rng(self):
         import torch
-        from realman_rl_simtoreal.rl.ppo import evaluate_ppo, parameter_hashes
+        from realman_rl_simtoreal.rl.ppo import parameter_hashes
+        from realman_rl_simtoreal.evaluation.reach import evaluate_ppo
         before=parameter_hashes(self.model);state=torch.random.get_rng_state().clone()
         config=dict(self.config['environment'],max_episode_steps=2)
         a=evaluate_ppo(self.model,self.transform,config,[88001])
@@ -195,7 +196,7 @@ print(json.dumps(result['timing']))
 
     def test_fixed_target_scope_is_not_random_generalization(self):
         from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
-        from realman_rl_simtoreal.rl.ppo import environment_config
+        from realman_rl_simtoreal.tasks.reach.config import ppo_environment_config as environment_config
         with ReachEnv(**environment_config()) as env:
             a,_=env.reset(seed=87000);b,_=env.reset(seed=88000)
             np.testing.assert_array_equal(a['desired_goal'],b['desired_goal'])

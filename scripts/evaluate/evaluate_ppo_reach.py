@@ -3,7 +3,8 @@
 import argparse
 from pathlib import Path
 
-from realman_rl_simtoreal.rl.ppo import load_ppo, evaluate_ppo
+from realman_rl_simtoreal.rl.ppo import load_ppo
+from realman_rl_simtoreal.evaluation.reach import evaluate_ppo
 from realman_rl_simtoreal.rl.common.artifacts import write_json
 from realman_rl_simtoreal.envs.reach.reach_env import OBSERVATION_MODES
 

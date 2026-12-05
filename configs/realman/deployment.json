@@ -1,0 +1,7 @@
+{
+  "calibration": "calibration/calibration.20261127.json",
+  "gripper_calibration": "calibration/gripper_gap.onsite_ppo.json",
+  "observation_site": "workcell/grasp_site.onsite_pregrasp_20261127.json",
+  "grasp_site": "workcell/grasp_site.onsite_grasp_lift_20261127.json",
+  "planar_radius_m": 0.02
+}

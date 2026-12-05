@@ -11,22 +11,20 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecCheckNan
 
 from ...envs.factory import make_tabletop_cartesian_env
-from ...envs.grasp.tabletop_cartesian_env import action_contract, observation_fields
-from ...tasks.grasp.tabletop_policy_io import vision_contract
+from ...evaluation.tabletop_cartesian import evaluate_ppo as evaluate
 from ...rl.cartesian_policy import reset_critic, reset_jaw_head
 from ...rl.cartesian_reach_policy import (
     ReachGraspPPOPolicy, branch_hashes, initialize_reach_arm, validate_reach_policy,
 )
-from ...rl.common.artifacts import optimizer_steps
-from ...rl.ppo_cartesian import (
-    Audit, capture_sources, evaluate, hashes, load, make_model, provenance, save, write_json,
-)
+from ...rl.common.artifacts import cartesian_model_hashes as hashes
+from ...rl.common.artifacts import cartesian_provenance, optimizer_steps
+from ...rl.ppo_cartesian import Audit, capture_sources, load, make_model, save, write_json
 from ...rl.vision_policy import VisualReachGraspPPOPolicy, transfer_visual_observation_inputs
-from ...simulation.devices.mujoco_gripper import MAX_WIDTH
-from ...simulation.physics.grasp_metrics import CONTACT_MEASUREMENT
-from ...simulation.runtime.observation_presets import REALMAN_TRANSFER_PROFILE, startup_contract
+from ...robot.gripper import CONTACT_MEASUREMENT, MAX_WIDTH
+from ...robot.observation_poses import REALMAN_TRANSFER_PROFILE, startup_contract
 from ...tasks.grasp.tabletop_cartesian import STAGES, environment_config
 from ...tasks.grasp.tabletop_cartesian_reward import REWARD
+from ...tasks.grasp.tabletop_policy_io import action_contract, observation_fields, vision_contract
 from ...utils.artifacts import file_sha256
 
 
@@ -141,7 +139,7 @@ def train(args):
     if init_reach or visual_scratch:
         import mujoco
         from ...paths import DEFAULT_SCENE as REACH_SCENE
-        from ...simulation.motion.kinematics import Kinematics
+        from ...control.kinematics import Kinematics
         if init_reach and reach_saved['environment']['control_period']!=cfg.control_period:
             dev.close();raise ValueError('Reach transfer requires the same physical control period')
         home=Kinematics(mujoco.MjModel.from_xml_path(str(REACH_SCENE))).home_position
@@ -256,7 +254,7 @@ def train(args):
                 initial_action_std=model.policy.log_std.detach().exp().cpu().tolist(),
                 learning_rate=args.learning_rate,batch_size=batch,n_epochs=10,gamma=REWARD['gamma'],
                 gae_lambda=.95,clip_range=.2,entropy_coefficient=.001,target_kl=.04,reward=REWARD,
-                initial_parameter_hashes=hashes(model),sources=provenance())
+                initial_parameter_hashes=hashes(model),sources=cartesian_provenance())
     if cfg.scene_profile != 'legacy':
         config['scene_sha256'] = file_sha256(dev.robot.scene_path)
     write_json(folder/'config.json',config);save(model,folder/'initial',config,complete=False)

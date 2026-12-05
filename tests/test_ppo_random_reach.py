@@ -36,7 +36,7 @@ class RandomTargetContracts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.records=[];cls.encoded=[]
-        from realman_rl_simtoreal.rl.common.observation import ReachTransform
+        from realman_rl_simtoreal.tasks.reach.observation import ReachTransform
         with ReachEnv(**CONFIG) as env:
             transform=ReachTransform.from_env(env)
             for seed in range(83000,83200):
@@ -98,7 +98,7 @@ class RandomTargetContracts(unittest.TestCase):
             for row in self.records[:4]:np.testing.assert_array_equal(env.reset(seed=row['seed'])[0]['desired_goal'],row['goal_m'])
 
     def test_preprocessing_retains_all_three_direction_components(self):
-        from realman_rl_simtoreal.rl.common.observation import features
+        from realman_rl_simtoreal.tasks.reach.observation import features
         for row,obs in zip(self.records,self.encoded):
             np.testing.assert_allclose(obs['observation'][15:18],np.array(row['offset_m'])/.01,rtol=1e-6,atol=1e-8)
             np.testing.assert_array_equal(np.sign(obs['observation'][15:18]),np.sign(row['offset_m']))
@@ -254,7 +254,7 @@ assert s['actual_timesteps']==512 and s['completed_rollout_updates']==1
         cls.summary=json.loads((cls.folder/'summary.json').read_text());cls.config=json.loads((cls.folder/'config.json').read_text())
 
     def test_single_random_rollout_real_actor_value_update_and_physics(self):
-        from realman_rl_simtoreal.rl.ppo import environment_config
+        from realman_rl_simtoreal.tasks.reach.config import ppo_environment_config as environment_config
         s=self.summary
         self.assertEqual(s['actual_timesteps'],512);self.assertEqual(s['completed_rollout_updates'],1)
         self.assertEqual(s['epoch_updates'],10);self.assertEqual(s['optimizer_steps'],80)
@@ -287,7 +287,8 @@ assert s['actual_timesteps']==512 and s['completed_rollout_updates']==1
         self.assertTrue(result['overall']['actions']['actual_trajectory_complete'])
 
     def test_twenty_target_api_and_frozen_loaded_policy(self):
-        from realman_rl_simtoreal.rl.ppo import load_ppo,evaluate_ppo,parameter_hashes
+        from realman_rl_simtoreal.rl.ppo import load_ppo, parameter_hashes
+        from realman_rl_simtoreal.evaluation.reach import evaluate_ppo
         model,transform,config=load_ppo(self.folder/'final/model.zip');before=parameter_hashes(model)
         # Interface test only; H=1 is explicitly NOT the production evaluation.
         result=evaluate_ppo(model,transform,dict(config['environment'],max_episode_steps=1),range(86020,86040))

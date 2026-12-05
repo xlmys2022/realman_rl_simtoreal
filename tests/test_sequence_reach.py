@@ -14,12 +14,14 @@ import numpy as np
 from realman_rl_simtoreal.envs.factory import make_reach_env
 from realman_rl_simtoreal.envs.reach.sequence_reach_env import SequenceReachEnv
 from realman_rl_simtoreal.paths import PROJECT_ROOT
-from realman_rl_simtoreal.rl.ppo import environment_config,make_ppo,load_ppo,evaluate_ppo,save_ppo_checkpoint
+from realman_rl_simtoreal.rl.ppo import make_ppo, load_ppo, save_ppo_checkpoint
+from realman_rl_simtoreal.tasks.reach.config import ppo_environment_config as environment_config
+from realman_rl_simtoreal.evaluation.reach import evaluate_ppo
 from realman_rl_simtoreal.rl.common.env_factory import training_env
 from realman_rl_simtoreal.evaluation.reach import evaluate
 from realman_rl_simtoreal.evaluation.metrics import summarize_episodes
-from realman_rl_simtoreal.rl.common.observation import ReachTransform,observation_metadata
-from realman_rl_simtoreal.simulation.motion.kinematics import IKResult
+from realman_rl_simtoreal.tasks.reach.observation import ReachTransform,observation_metadata
+from realman_rl_simtoreal.control.kinematics import IKResult
 
 
 def small_config(**overrides):
