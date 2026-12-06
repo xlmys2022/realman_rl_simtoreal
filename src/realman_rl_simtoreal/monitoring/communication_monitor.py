@@ -20,6 +20,7 @@ _PUBLISH_QUEUE = 128
 _HISTORY_EVENTS = 4096
 _HISTORY_CALLS = 512
 _WINDOW_S = 10.0
+_DEFAULT_FONT_SIZE = 14
 _UNKNOWN = '未获取'
 _CONTROL_FIELDS = {
     'policy_request': (
@@ -578,9 +579,9 @@ class _MonitorWindow:
         'other': ('轨迹 / 其他 SDK', '#476070'),
     }
 
-    def __init__(self, root, receiver, refresh_hz):
+    def __init__(self, root, receiver, refresh_hz, *, font_size=_DEFAULT_FONT_SIZE):
         import tkinter as tk
-        from tkinter import ttk
+        from tkinter import font, ttk
 
         self.root, self.receiver = root, receiver
         self.history = _History()
@@ -598,19 +599,39 @@ class _MonitorWindow:
         self._last_drawn_detail = None
         self._last_chain = None
         root.title('RealMan Communication Monitor')
-        root.geometry('1240x820')
-        root.minsize(880, 640)
+        width = min(1440, root.winfo_screenwidth() - 48)
+        height = min(900, root.winfo_screenheight() - 88)
+        root.geometry(f'{width}x{height}')
+        min_height = 680 + max(0, font_size - _DEFAULT_FONT_SIZE) * 34
+        root.minsize(min(1000, width), min(min_height, height))
         root.configure(background='#edf2f7')
+        self._body_font = font.nametofont('TkDefaultFont', root=root)
+        self._body_font.configure(size=font_size)
+        self._heading_font = font.nametofont('TkHeadingFont', root=root)
+        self._heading_font.configure(size=font_size, weight='bold')
+        self._title_font = self._heading_font.copy()
+        self._title_font.configure(size=font_size + 8)
+        self._chart_font = self._body_font.copy()
+        self._chart_font.configure(size=font_size - 1)
+        self._chart_line = self._chart_font.metrics('linespace')
+        self._row_height = self._body_font.metrics('linespace') + 12
+        self._timeline_left = max(self._chart_font.measure(label) for label in (
+            '窗口相对时间 (ms)', *(label for label, _ in self._LANES.values()),
+        )) + 24
+        self._column_scale = font_size / 11
+        root.option_add('*TCombobox*Listbox.font', str(self._body_font))
         style = ttk.Style(root)
         style.theme_use('clam')
-        style.configure('Monitor.Treeview', rowheight=27)
-        style.configure('TNotebook.Tab', padding=(14, 7))
+        style.configure('.', font=self._body_font)
+        style.configure('Monitor.Treeview', rowheight=self._row_height)
+        style.configure('Monitor.Treeview.Heading', font=self._heading_font)
+        style.configure('TNotebook.Tab', padding=(15, 8))
 
         shell = ttk.Frame(root, padding=(14, 10), style='TFrame')
         shell.pack(fill='both', expand=True)
         header = ttk.Frame(shell)
         header.pack(fill='x', pady=(0, 8))
-        ttk.Label(header, text='RealMan 通信监控', font=('TkDefaultFont', 16, 'bold')).pack(side='left')
+        ttk.Label(header, text='RealMan 通信监控', font=self._title_font).pack(side='left')
         ttk.Label(header, text='SDK 应用层  /  本机只读', foreground=self._MUTED).pack(side='right')
         status = ttk.Frame(shell)
         status.pack(fill='x', pady=(0, 10))
@@ -620,15 +641,19 @@ class _MonitorWindow:
             ('failures', '通信失败率'), ('feedback', '反馈缺测 / 周期超时率'),
             ('loss', '遥测断档 / 发送丢弃'), ('updated', '数据更新时间'),
         )
+        status_labels = []
         for index, (key, label) in enumerate(names):
             row, column = divmod(index, 5)
             status.columnconfigure(column, weight=1, uniform='status')
             cell = ttk.Frame(status, padding=(8, 5), relief='groove', borderwidth=1)
             cell.grid(row=row, column=column, sticky='nsew', padx=2, pady=2)
-            ttk.Label(cell, text=label, foreground=self._MUTED).pack(anchor='w')
-            output = ttk.Label(cell, text=_UNKNOWN, font=('TkDefaultFont', 10, 'bold'))
-            output.pack(anchor='w')
+            heading = ttk.Label(cell, text=label, foreground=self._MUTED)
+            heading.pack(fill='x')
+            output = ttk.Label(cell, text=_UNKNOWN, font=self._heading_font)
+            output.pack(fill='x')
+            status_labels.extend((heading, output))
             self._status[key] = output
+        status.bind('<Configure>', lambda event: self._wrap_labels(status_labels, event.width // 5 - 24))
 
         self.notebook = ttk.Notebook(shell)
         self.notebook.pack(fill='both', expand=True)
@@ -638,25 +663,45 @@ class _MonitorWindow:
         self._build_comparison(tk, ttk)
         self._tick()
 
+    @staticmethod
+    def _wrap_labels(labels, available):
+        width = max(1, available)
+        for label in labels:
+            if int(label.cget('wraplength') or 0) != width:
+                label.configure(wraplength=width)
+
     def _build_timeline(self, tk, ttk):
         frame = ttk.Frame(self.notebook, padding=10)
         self.notebook.add(frame, text='控制周期时序')
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(1, weight=1)
         bar = ttk.Frame(frame)
-        bar.pack(fill='x', pady=(0, 5))
-        ttk.Label(bar, text='主机单调时间 · 实测区间', font=('TkDefaultFont', 11, 'bold')).pack(side='left')
+        bar.grid(row=0, column=0, sticky='ew', pady=(0, 5))
+        ttk.Label(bar, text='主机单调时间 · 实测区间', font=self._heading_font).pack(side='left')
         ttk.Label(bar, text='可见周期').pack(side='right', padx=6)
         ttk.Combobox(bar, textvariable=self._cycle_count, values=('4', '6', '10', '16'),
                      state='readonly', width=3).pack(side='right')
-        self.timeline = tk.Canvas(frame, height=295, background='white', highlightthickness=0)
-        self.timeline.pack(fill='both', expand=True)
+        chart = ttk.Frame(frame)
+        chart.grid(row=1, column=0, sticky='nsew')
+        chart.columnconfigure(0, weight=1)
+        chart.rowconfigure(0, weight=1)
+        self.timeline = tk.Canvas(chart, height=295, background='white', highlightthickness=0)
+        self.timeline.grid(row=0, column=0, sticky='nsew')
+        self._timeline_scroll = ttk.Scrollbar(chart, orient='vertical', command=self.timeline.yview)
+        self._timeline_scroll.grid(row=0, column=1, sticky='ns')
+        self._timeline_scroll.grid_remove()
+        self.timeline.configure(yscrollcommand=self._timeline_scroll.set)
         self.timeline.bind('<Button-1>', self._select_span)
-        ttk.Label(frame, text='虚线＝计划发布　红线＝发布截止　橙线＝下发截止　'
-                  '圆点＝实际发布　×＝缺测　虚框＝尚未观测到返回　空白＝未观测',
-                  foreground=self._MUTED).pack(anchor='w', pady=(6, 2))
-        self.timing_status = ttk.Label(frame, justify='left', wraplength=800)
-        self.timing_status.pack(fill='x')
-        self.timing_detail = ttk.Label(frame, justify='left', wraplength=800, foreground=self._MUTED)
-        self.timing_detail.pack(fill='x')
+        legend = ttk.Label(frame, text='虚线＝计划发布　红线＝发布截止　橙线＝下发截止　'
+                           '圆点＝实际发布　×＝缺测　虚框＝尚未观测到返回　空白＝未观测',
+                           foreground=self._MUTED)
+        legend.grid(row=2, column=0, sticky='ew', pady=(6, 2))
+        self.timing_status = ttk.Label(frame, justify='left')
+        self.timing_status.grid(row=3, column=0, sticky='ew')
+        self.timing_detail = ttk.Label(frame, justify='left', foreground=self._MUTED)
+        self.timing_detail.grid(row=4, column=0, sticky='ew')
+        frame.bind('<Configure>', lambda event: self._wrap_labels(
+            (legend, self.timing_status, self.timing_detail), event.width - 20))
 
     def _build_curves(self, tk, ttk):
         frame = ttk.Frame(self.notebook, padding=10)
@@ -665,20 +710,34 @@ class _MonitorWindow:
         bar.pack(fill='x', pady=(0, 6))
         ttk.Label(bar, text='近 10 秒 · 主机观测').pack(side='left', padx=(0, 10))
         ttk.Combobox(bar, textvariable=self._plot_choice,
-                     values=(*_METRICS.values(), '异常分布'), state='readonly', width=24).pack(side='left')
-        ttk.Label(bar, text='SDK 耗时含主机与控制器处理，纯网络延迟未获取',
-                  foreground=self._MUTED).pack(side='right')
+                     values=(*_METRICS.values(), '异常分布'), state='readonly', width=18).pack(side='left')
+        note = ttk.Label(frame, text='SDK 耗时含主机与控制器处理，纯网络延迟未获取', foreground=self._MUTED)
+        note.pack(anchor='w', pady=(0, 4))
         self.plot = tk.Canvas(frame, height=260, background='white', highlightthickness=0)
-        self.plot.pack(fill='both', expand=True)
-        self.statistics = ttk.Treeview(frame, columns=('metric', 'last', 'mean', 'p95', 'p99', 'max'),
+        stats_frame = ttk.Frame(frame)
+        stats_frame.pack(side='bottom', fill='x', pady=(6, 0))
+        self.statistics = ttk.Treeview(stats_frame, columns=('metric', 'last', 'mean', 'p95', 'p99', 'max'),
                                        show='headings', height=len(_METRICS), style='Monitor.Treeview')
         for column, title in zip(self.statistics['columns'], ('指标 (ms)', '当前', '平均', 'P95', 'P99', '最大值')):
             self.statistics.heading(column, text=title)
-            self.statistics.column(column, width=130 if column == 'metric' else 75, anchor='center')
+            width = 135 if column == 'metric' else 75
+            self.statistics.column(column, width=round(width * self._column_scale), anchor='center')
         for metric, label in _METRICS.items():
             self.statistics.insert('', 'end', iid=metric, values=(label, *([_UNKNOWN] * 5)))
-        self.statistics.pack(fill='x', pady=(6, 0))
+        scroll = ttk.Scrollbar(stats_frame, orient='vertical', command=self.statistics.yview)
+        self.statistics.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        self.statistics.pack(side='left', fill='x', expand=True)
+        self.plot.pack(fill='both', expand=True)
         self.statistics.bind('<<TreeviewSelect>>', self._select_curve)
+
+        def fit_table(event):
+            available = event.height - bar.winfo_reqheight() - note.winfo_reqheight() - self._chart_line * 7
+            rows = min(len(_METRICS), max(1, (available - self._row_height - 36) // self._row_height))
+            if int(self.statistics.cget('height')) != rows:
+                self.statistics.configure(height=rows)
+
+        frame.bind('<Configure>', fit_table)
 
     def _select_curve(self, _event):
         selection = self.statistics.selection()
@@ -704,7 +763,8 @@ class _MonitorWindow:
         )
         for column, (title, width) in zip(ids, columns):
             self.calls.heading(column, text=title)
-            self.calls.column(column, width=width, minwidth=min(width, 52),
+            self.calls.column(column, width=round(width * self._column_scale),
+                              minwidth=self._heading_font.measure(title) + 16,
                               anchor='w' if column in ('operation', 'args', 'result') else 'center')
         scroll_y = ttk.Scrollbar(table_frame, orient='vertical', command=self.calls.yview)
         scroll_x = ttk.Scrollbar(table_frame, orient='horizontal', command=self.calls.xview)
@@ -715,9 +775,14 @@ class _MonitorWindow:
         self.calls.tag_configure('bad', foreground=self._RED)
         self.calls.tag_configure('pending', foreground='#866014')
         self.calls.bind('<<TreeviewSelect>>', self._call_detail)
-        self.call_details = tk.Text(frame, height=9, wrap='word', state='disabled', padx=8, pady=6,
-                                    background='#f7f9fc', foreground=self._INK, relief='flat')
-        self.call_details.pack(fill='x', pady=(8, 0))
+        details = ttk.Frame(frame)
+        details.pack(fill='x', pady=(8, 0))
+        self.call_details = tk.Text(details, height=7, wrap='word', state='disabled', padx=8, pady=6,
+                                    font=self._body_font, background='#f7f9fc', foreground=self._INK, relief='flat')
+        scroll = ttk.Scrollbar(details, orient='vertical', command=self.call_details.yview)
+        self.call_details.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        self.call_details.pack(side='left', fill='x', expand=True)
 
     def _build_comparison(self, tk, ttk):
         frame = ttk.Frame(self.notebook, padding=10)
@@ -725,24 +790,30 @@ class _MonitorWindow:
         self.comparison_status = ttk.Label(frame, foreground=self._MUTED)
         self.comparison_status.pack(anchor='w', pady=(0, 5))
         columns = ('signal', 'command', 'feedback')
-        self.comparison = ttk.Treeview(frame, columns=columns, show='headings', height=5, style='Monitor.Treeview')
-        for column, title, width in zip(columns, ('信号 / 单位', '指令或参考', '实测反馈'), (182, 420, 420)):
+        table = ttk.Frame(frame)
+        table.pack(fill='x')
+        self.comparison = ttk.Treeview(table, columns=columns, show='headings', height=5, style='Monitor.Treeview')
+        for column, title, width in zip(columns, ('信号 / 单位', '指令或参考', '实测反馈'), (200, 386, 386)):
             self.comparison.heading(column, text=title)
-            self.comparison.column(column, width=width, minwidth=114)
+            width = round(width * self._column_scale)
+            self.comparison.column(column, width=width, minwidth=width)
         for key, label in (
             ('joint', '关节角 (deg)'), ('pose', 'SDK 活动工具位姿 (m / rad)'),
             ('tcp', 'Base TCP 位置 (m)'), ('jaw', '夹爪开口 (SDK 原始量)'), ('gap', '标定夹距 (m)'),
         ):
             self._compare_rows[key] = label
             self.comparison.insert('', 'end', iid=key, values=(label, _UNKNOWN, _UNKNOWN))
+        scroll_x = ttk.Scrollbar(table, orient='horizontal', command=self.comparison.xview)
+        self.comparison.configure(xscrollcommand=scroll_x.set)
+        scroll_x.pack(side='bottom', fill='x')
         self.comparison.pack(fill='x')
         bar = ttk.Frame(frame)
         bar.pack(fill='x', pady=(10, 4))
         ttk.Label(bar, text='PPO 策略、限幅、实际调用和读回',
-                  font=('TkDefaultFont', 11, 'bold')).pack(side='left')
+                  font=self._heading_font).pack(side='left')
         ttk.Combobox(bar, textvariable=self._chain_choice, values=('最近含后续读回', '最新策略请求'),
                      state='readonly', width=16).pack(side='right')
-        self.chain = tk.Text(frame, wrap='word', state='disabled', padx=10, pady=8, background='#f7f9fc',
+        self.chain = tk.Text(frame, wrap='word', state='disabled', padx=10, pady=8, font=self._body_font, background='#f7f9fc',
                              foreground=self._INK, relief='flat', height=14)
         scroll = ttk.Scrollbar(frame, orient='vertical', command=self.chain.yview)
         self.chain.configure(yscrollcommand=scroll.set)
@@ -828,9 +899,11 @@ class _MonitorWindow:
         canvas.delete('all')
         self._timeline_items.clear()
         latest = self.history.latest
+        font = self._chart_font
         if latest is None:
+            self._timeline_scroll.grid_remove()
             canvas.create_text(16, 18, anchor='nw', text='等待发布端。闭环周期、阶段和截止时间未获取。',
-                               fill=self._MUTED)
+                               font=font, fill=self._MUTED)
             return
         period = latest.get('period_s')
         view_s = int(self._cycle_count.get()) * period if _number(period) and period > 0 else 2.0
@@ -839,8 +912,16 @@ class _MonitorWindow:
         if _number(deadline) and now < deadline < now + view_s / 2:
             right = deadline + view_s * .05
         left = right - view_s
-        x0, x1 = 142, max(200, canvas.winfo_width() - 22)
-        top, bottom = 30, max(230, canvas.winfo_height() - 35)
+        x0 = self._timeline_left
+        x1 = max(x0 + 40, canvas.winfo_width() - font.measure(f'{view_s * 1000:.0f}') // 2 - 12)
+        chart_height = max(canvas.winfo_height(), self._chart_line * 9 + 30)
+        canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), chart_height))
+        if chart_height > canvas.winfo_height():
+            self._timeline_scroll.grid()
+        else:
+            self._timeline_scroll.grid_remove()
+        top = self._chart_line + 12
+        bottom = chart_height - self._chart_line * 2 - 12
         lane_height = (bottom - top) / len(self._LANES)
 
         def x(stamp):
@@ -853,15 +934,17 @@ class _MonitorWindow:
             if index % 2 == 0:
                 canvas.create_rectangle(x0, y, x1, y + lane_height, fill='#f4f7fa', width=0)
             canvas.create_line(x0, y + lane_height, x1, y + lane_height, fill=self._GRID)
-            canvas.create_text(12, lanes[key], anchor='w', text=label, fill=self._INK)
+            canvas.create_text(12, lanes[key], anchor='w', text=label, font=font, fill=self._INK)
         for tick in range(7):
             stamp = left + view_s * tick / 6
             canvas.create_line(x(stamp), top, x(stamp), bottom, fill=self._GRID)
-            canvas.create_text(x(stamp), bottom + 12, text=f'{(stamp - left) * 1000:.0f}', fill=self._MUTED)
-        canvas.create_text(12, bottom + 12, anchor='w', text='窗口相对时间 (ms)', fill=self._MUTED)
+            canvas.create_text(x(stamp), bottom + 5, anchor='n', text=f'{(stamp - left) * 1000:.0f}',
+                               font=font, fill=self._MUTED)
+        canvas.create_text(12, bottom + 5, anchor='nw', text='窗口相对时间 (ms)', font=font, fill=self._MUTED)
         if left < now < right:
             canvas.create_line(x(now), top, x(now), bottom, fill=self._MUTED)
-            canvas.create_text(x(now) - 3, bottom + 25, anchor='e', text='当前', fill=self._MUTED)
+            canvas.create_text(x(now) - 3, bottom + self._chart_line + 8, anchor='ne', text='当前',
+                               font=font, fill=self._MUTED)
 
         slots, outcomes, budgets = {}, {}, {}
         for row in self.history.events:
@@ -874,20 +957,27 @@ class _MonitorWindow:
                 outcomes[slot] = row
             if row['kind'] == 'budget' and _number(row.get('send_until_s')):
                 budgets[slot] = row
-        for slot, row in slots.items():
+        next_label_x = x0
+        for slot, row in sorted(slots.items(), key=lambda item: item[1]['release_s']):
             release, deadline = row.get('release_s'), row.get('deadline_s')
             if left <= release <= right:
-                canvas.create_line(x(release), top, x(release), bottom, fill=self._BLUE, dash=(3, 4))
-                canvas.create_text(x(release) + 3, 12, anchor='w',
-                                   text=f'E{slot[0]}/#{slot[1]}', fill=self._BLUE)
+                release_x = x(release)
+                canvas.create_line(release_x, top, release_x, bottom, fill=self._BLUE, dash=(3, 4))
+                label = f'E{slot[0]}/#{slot[1]}'
+                label_width = font.measure(label)
+                if next_label_x <= release_x <= x1 - label_width:
+                    canvas.create_text(release_x + 3, 5, anchor='nw', text=label, font=font, fill=self._BLUE)
+                    next_label_x = release_x + label_width + 10
             if _number(deadline) and left <= deadline <= right:
                 canvas.create_line(x(deadline), top, x(deadline), bottom, fill=self._RED, dash=(5, 3))
             outcome = outcomes.get(slot)
             if outcome is not None and left <= outcome['t'] <= right:
                 at = x(outcome['t'])
                 if outcome['name'] == 'feedback_missed':
-                    item = canvas.create_text(at, top - 4, anchor='s', text='×', fill=self._RED)
                     detail = f'反馈缺测 · {_display(outcome["values"].get("error"))}'
+                    first = canvas.create_line(at - 4, top - 4, at + 4, top + 4, fill=self._RED, width=2)
+                    item = canvas.create_line(at - 4, top + 4, at + 4, top - 4, fill=self._RED, width=2)
+                    self._timeline_items[first] = f'{_slot_name(outcome)}  ·  {detail}'
                 else:
                     item = canvas.create_oval(at - 3, top - 3, at + 3, top + 3, fill=self._BLUE, width=0)
                     detail = f'实际发布 · 相对计划 {(outcome["t"] - release) * 1000:+.2f} ms'
@@ -997,8 +1087,11 @@ class _MonitorWindow:
                                                if i in covered_bins]))
             unit = '次 / 秒'
         maximum = max([1., reference or 0., *(value for _, _, points in plotted for _, value in points)]) * 1.12
-        x0, x1 = 55, max(150, canvas.winfo_width() - 20)
-        y0, y1 = 25, max(120, canvas.winfo_height() - 38)
+        font = self._chart_font
+        x0 = max(font.measure(unit), font.measure(f'{maximum:.1f}')) + 20
+        x1 = max(x0 + 40, canvas.winfo_width() - 20)
+        y0 = self._chart_line + 12
+        y1 = max(y0 + 1, canvas.winfo_height() - self._chart_line * 2 - 10)
 
         def x(stamp):
             return x1 + (stamp - now) / _WINDOW_S * (x1 - x0)
@@ -1006,21 +1099,24 @@ class _MonitorWindow:
         def y(value):
             return y1 - value / maximum * (y1 - y0)
 
-        canvas.create_text(8, 10, anchor='nw', text=unit, fill=self._MUTED)
-        for tick in range(5):
-            value = maximum * tick / 4
+        canvas.create_text(8, 5, anchor='nw', text=unit, font=font, fill=self._MUTED)
+        tick_intervals = max(1, min(4, (y1 - y0) // (self._chart_line + 3)))
+        for tick in range(tick_intervals + 1):
+            value = maximum * tick / tick_intervals
             canvas.create_line(x0, y(value), x1, y(value), fill=self._GRID)
-            canvas.create_text(x0 - 7, y(value), anchor='e', text=f'{value:.1f}', fill=self._MUTED)
+            canvas.create_text(x0 - 7, y(value), anchor='e', text=f'{value:.1f}', font=font, fill=self._MUTED)
         for tick in range(6):
             offset = -_WINDOW_S + tick * 2
-            canvas.create_text(x(now + offset), y1 + 12, text=f'{offset:g}', fill=self._MUTED)
-        canvas.create_text(6, y1 + 28, anchor='w', text='距当前 (s)', fill=self._MUTED)
+            canvas.create_text(x(now + offset), y1 + 4, anchor='n', text=f'{offset:g}', font=font, fill=self._MUTED)
+        canvas.create_text(8, y1 + self._chart_line + 6, anchor='nw', text='距当前 (s)', font=font, fill=self._MUTED)
         if reference is not None:
             canvas.create_line(x0, y(reference), x1, y(reference), fill='#a75423', dash=(5, 3))
             canvas.create_text(x1 - 4, y(reference) - 3, anchor='se',
-                               text=f'目标周期 {reference:g} ms', fill='#a75423')
-        for index, (label, color, points) in enumerate(plotted):
-            canvas.create_text(x0 + 140 * index, 10, anchor='nw', text=label, fill=color)
+                               text=f'目标周期 {reference:g} ms', font=font, fill='#a75423')
+        legend_x = x0
+        for label, color, points in plotted:
+            canvas.create_text(legend_x, 5, anchor='nw', text=label, font=font, fill=color)
+            legend_x += font.measure(label) + 24
             for (previous_s, previous), (stamp, value) in zip(points, points[1:]):
                 if stamp - previous_s <= 1.1:
                     canvas.create_line(x(previous_s), y(previous), x(stamp), y(value), fill=color, width=2)
@@ -1028,7 +1124,7 @@ class _MonitorWindow:
                 stamp, value = points[-1]
                 canvas.create_oval(x(stamp) - 2, y(value) - 2, x(stamp) + 2, y(value) + 2, fill=color, width=0)
         if not any(points for _, _, points in plotted):
-            canvas.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=_UNKNOWN, fill=self._MUTED)
+            canvas.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=_UNKNOWN, font=font, fill=self._MUTED)
 
     def _render_calls(self, now):
         if self._paused.get():
@@ -1199,6 +1295,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--socket', required=True, type=str, help='控制端使用的同机 Unix Socket 路径')
     parser.add_argument('--refresh-hz', type=int, choices=range(5, 11), default=8, help='GUI 刷新 Hz（默认 8）')
+    parser.add_argument('--font-size', type=int, choices=range(11, 19), metavar='11–18', default=_DEFAULT_FONT_SIZE,
+                        help=f'界面字号（默认 {_DEFAULT_FONT_SIZE} 磅）')
     args = parser.parse_args(argv)
     receiver = None
     root = None
@@ -1208,7 +1306,7 @@ def main(argv=None):
         receiver = _Receiver(args.socket)
         root = tk.Tk()
         receiver.start()
-        _MonitorWindow(root, receiver, args.refresh_hz)
+        _MonitorWindow(root, receiver, args.refresh_hz, font_size=args.font_size)
         root.mainloop()
     except KeyboardInterrupt:
         return 130
