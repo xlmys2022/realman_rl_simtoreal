@@ -3,9 +3,11 @@
 from contextlib import ExitStack
 from ctypes import Structure, c_int
 from dataclasses import replace
+import json
+import os
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 
@@ -321,6 +323,57 @@ class ArmTests(unittest.TestCase):
                 arm.move_linear_tcp(self.target, speed_pct=3)
         self.client.rm_movel.assert_called_once()
         self.client.rm_set_arm_stop.assert_called_once()
+
+    def test_sdk_observer_keeps_calls_and_reports_original_responses(self):
+        factory = 'realman_rl_simtoreal.monitoring.communication_monitor:create_publisher'
+        self.client.rm_movel.return_value = -2
+
+        def exercise():
+            self.client.reset_mock()
+            with self.arm(motion=True) as arm:
+                self.assertEqual(RealManGripper(arm).read_state().opening_raw, 421)
+                with self.assertRaises(HardwareTimeout):
+                    arm.move_linear_tcp(self.target, speed_pct=3)
+            return list(self.client.mock_calls)
+
+        with (patch.dict(os.environ, {'REALMAN_SDK_OBSERVER': ''}),
+              patch('realman_rl_simtoreal.hardware.sdk.monotonic') as observer_clock):
+            baseline = exercise()
+            observer_clock.assert_not_called()
+
+        transport = MagicMock()
+        with (patch.dict(os.environ, {'REALMAN_SDK_OBSERVER': factory}),
+              patch('realman_rl_simtoreal.monitoring.communication_monitor.socket.socket', return_value=transport)):
+            self.assertEqual(exercise(), baseline)
+        rows = [json.loads(call.args[0]) for call in transport.sendto.call_args_list]
+        move = [row for row in rows if row['operation'] == 'rm_movel']
+        self.assertEqual([row['kind'] for row in move], ['begin', 'end'])
+        self.assertEqual(move[0]['call'], move[1]['call'])
+        self.assertEqual(move[1]['code'], -2)
+        self.assertLessEqual(move[0]['t'], move[1]['started'])
+        self.assertLessEqual(move[1]['started'], move[1]['t'])
+        self.assertEqual(rows[-1]['connection'], 'SDK 已断开')
+        replies = {row['operation']: row.get('result') for row in rows if row['kind'] == 'end'}
+        self.assertEqual(replies['rm_get_robot_info']['arm_dof'], 6)
+        self.assertEqual(replies['rm_get_gripper_state']['actpos'], 421)
+        self.assertEqual(replies['rm_get_arm_current_trajectory']['trajectory_type'], 0)
+        self.assertNotIn('rm_set_timeout', replies)
+
+    def test_sdk_observer_failure_does_not_retry_or_replace_a_call(self):
+        observer = Mock()
+        observer.begin.side_effect = [RuntimeError('start event failed'), *range(1, 40)]
+        observer.end.side_effect = RuntimeError('end event failed')
+        observer.close.side_effect = RuntimeError('cleanup failed')
+        failure = OSError('SDK call failed')
+        self.client.rm_get_gripper_state.side_effect = failure
+        with patch('realman_rl_simtoreal.hardware.sdk._load_observer', return_value=observer):
+            with self.arm() as arm:
+                with self.assertRaises(OSError) as caught:
+                    RealManGripper(arm).read_state()
+        self.assertIs(caught.exception, failure)
+        self.client.rm_create_robot_arm.assert_called_once()
+        self.client.rm_get_gripper_state.assert_called_once()
+        self.client.rm_delete_robot_arm.assert_called_once()
 
     def test_motion_completion_deadline_stops(self):
         limits = replace(self.limits, completion_timeout_s=0.005)

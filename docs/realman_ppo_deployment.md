@@ -29,3 +29,18 @@ python -I scripts/deploy/grasp_real_cube.py ppo --ip "$CONTROLLER_IP" --execute
 每次部署在 `outputs/validation/realman_ppo_deployment/runs/` 写入 `summary.json` 和 `trace.jsonl`。摘要记录阶段、配置来源、检查点、结果及延迟分布。明细按阶段与周期记录 PPO 原始动作、Box 裁剪动作、米制候选、实际 SDK 指令和回执、实测臂爪状态、运动增量及限幅、延迟或拒绝原因。反馈时间来自主机单调时钟的查询窗口。下发事件与确认回执独立记录。
 
 闭环监控直接消费当前控制循环已有的数据。停机时可单独用 `scripts/diagnostics/check_realman_communication.py` 做原有 50 ms 只读通信检查。既有真机验收数据见 [历史部署记录](../experiments/notes/realman_ppo_deployment.md)。
+
+## SDK 通信查看器
+
+在同一台 Linux 主机和项目 Python 环境中分别启动查看器和部署程序。查看器需要 Tkinter 和桌面显示。以下部署命令为只读路径检查。
+
+```bash
+# 查看器终端
+python -I -m realman_rl_simtoreal.monitoring.communication_monitor
+
+# 部署终端
+REALMAN_SDK_OBSERVER=realman_rl_simtoreal.monitoring.communication_monitor:create_publisher \
+  python -I scripts/deploy/grasp_real_cube.py ppo --ip "$CONTROLLER_IP" --plan-observation
+```
+
+监控默认关闭。需要自定义套接字时，在两个终端设置相同的 `REALMAN_MONITOR_SOCKET`，路径位于当前用户的私有目录。查看器显示原有连接的 SDK 调用起止、参数、回包摘要和主机侧耗时。SDK 回执确认本次调用，数据停更时保留最后观测的 SDK 会话状态。事件断档按序号统计。
