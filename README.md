@@ -5,6 +5,7 @@ RML63II-6FB、EG2-4C2 和腕部 D435 的视觉 PPO 抓取。MuJoCo 提供训练�
 ## 工程结构
 
 - `scripts/train`、`scripts/evaluate` 和 `scripts/deploy` 是用户入口，`apps` 组织程序。
+- SDK 通信监控、方块 HSV 标定和末端负载辨识入口集中在 [tools](tools/README.md)。
 - `robot`、`control` 和 `tasks` 提供两端共用的坐标、运动学、任务契约和编解码。
 - `simulation` 推进 MuJoCo 物理，`hardware` 管理真机 SDK、反馈、限幅与止停。`deployment` 审核阶段交接，`monitoring` 记录每周期的请求、下发和读回。
 - `assets` 存放模型和场景，`configs` 存放现场配置，`outputs` 存放模型与日志，`experiments` 保存历史实验。

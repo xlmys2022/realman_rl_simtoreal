@@ -110,7 +110,7 @@ python -I scripts/train/train_ppo_tabletop_cartesian.py --stage full \
 
 ```bash
 conda activate realman_rl
-python -I scripts/demos/calibrate_cube_hsv.py
+python -I tools/calibrate_cube_hsv.py
 ```
 
 1. 在 **摄像头** 下拉框中选设备。也可以直接输入设备编号并点击 **打开**。插入新设备后点击 **刷新列表**。

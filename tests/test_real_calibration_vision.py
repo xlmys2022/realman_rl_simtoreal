@@ -171,6 +171,15 @@ class CalibrationVisionTests(unittest.TestCase):
             localizer.capture(self.camera)
         self.assertIsNone(localizer.tracker.measurement)
 
+    def test_hsv_tool_initializes_default_sliders_without_camera(self):
+        window_type = run_path(str(PROJECT_ROOT / "tools/calibrate_cube_hsv.py"))["CalibrationWindow"]
+        tk = Mock()
+        tk.IntVar.side_effect = lambda *, value: Mock(get=lambda: value)
+        with patch.object(window_type, "refresh_devices", return_value={}):
+            window = window_type(Mock(), tk, Mock(), Mock(camera=None, output_dir=None))
+        self.assertEqual(window.current_ranges(), [{"low": [3, 175, 50], "high": [25, 255, 255]}])
+        self.assertIsNone(window.feed)
+
     def test_wrist_matches_confirmed_stationary_sample_and_skips_queued_exposure(self):
         parent_color = np.linalg.inv(self.base_flange @ self.flange_tcp) @ self.base_color
         cal = load_calibration(self.write_calibration(parent="tcp", parent_color=parent_color))

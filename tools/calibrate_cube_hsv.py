@@ -10,6 +10,7 @@ from threading import Event, Thread
 import cv2
 import numpy as np
 
+from realman_rl_simtoreal.paths import OUTPUTS
 from realman_rl_simtoreal.perception.rgbd import orange_mask
 from realman_rl_simtoreal.tasks.grasp.tabletop_cartesian import CartesianTabletopConfig
 from realman_rl_simtoreal.utils.artifacts import write_json
@@ -151,7 +152,8 @@ class CalibrationWindow:
 
         controls = ttk.LabelFrame(body, text="HSV 阈值", padding=(8, 2))
         controls.pack(fill="x", pady=6)
-        defaults = (CartesianTabletopConfig.vision_hsv_low, CartesianTabletopConfig.vision_hsv_high)
+        config = CartesianTabletopConfig()
+        defaults = (config.vision_hsv_low, config.vision_hsv_high)
         self.bounds = [[tk.IntVar(value=value) for value in bound] for bound in defaults]
         for col, bound_label in enumerate(("下限", "上限")):
             controls.columnconfigure(col, weight=1)
@@ -263,7 +265,7 @@ class CalibrationWindow:
     def save(self):
         if self.frame is None:
             return
-        output_dir = self.output_dir or Path("outputs/calibration") / datetime.now().strftime("cube_hsv_%Y%m%d_%H%M%S_%f")
+        output_dir = self.output_dir or OUTPUTS / "calibration" / datetime.now().strftime("cube_hsv_%Y%m%d_%H%M%S_%f")
         try:
             save_calibration(output_dir, self.feed.index, self.current_ranges())
         except (OSError, ValueError) as exc:

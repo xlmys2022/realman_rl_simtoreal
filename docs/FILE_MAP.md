@@ -6,6 +6,7 @@
 - 现场命令从 `scripts/deploy/grasp_real_cube.py` 进入 `apps/real_grasp.py`，再经 `deployment/ppo_startup.py`、`ppo_preflight.py`、`ppo_grasp.py` 和 `policies.py` 完成准备、预检和策略交接。
 - `hardware/sdk.py` 持有唯一控制器句柄。`hardware/communication.py` 负责节拍与缺测恢复，`hardware/cartesian_servo.py` 负责有界下发和反馈确认。
 - `tasks/grasp/tabletop_policy_io.py` 和 `tasks/reach/observation.py` 定义策略数据契约。`monitoring/run_log.py` 写运行事件，`monitoring/communication.py` 提供只读诊断及统计。
+- SDK 通信监控、HSV 标定和末端负载辨识的独立入口见 [工具说明](../tools/README.md)。
 - 完整职责和依赖见 [架构](architecture.md)，历史入口见 [实验归档](../experiments/README.md)。
 
 ## 完整项目目录
@@ -190,7 +191,6 @@ realman_rl_simtoreal/
 │   ├── diagnostics/
 │   │   ├── audit_realman_vision.py
 │   │   ├── audit_realsense_board_depth.py
-│   │   ├── calibrate_cube_hsv.py
 │   │   ├── check_realman_arm.py
 │   │   ├── check_realman_communication.py
 │   │   ├── check_realsense.py
@@ -288,6 +288,7 @@ realman_rl_simtoreal/
 │       ├── monitoring/
 │       │   ├── __init__.py
 │       │   ├── communication.py
+│       │   ├── communication_monitor.py
 │       │   ├── rollout.py
 │       │   └── run_log.py
 │       ├── perception/
@@ -416,6 +417,11 @@ realman_rl_simtoreal/
 │   ├── test_tabletop_pick.py
 │   ├── test_tabletop_runtime.py
 │   └── test_wide_reach.py
+├── tools/
+│   ├── communication_monitor.py
+│   ├── calibrate_cube_hsv.py
+│   ├── identify_realman_payload.py
+│   └── README.md
 ├── .gitignore
 ├── pyproject.toml
 ├── README.md

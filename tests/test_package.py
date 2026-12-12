@@ -222,7 +222,8 @@ for constructor in (lambda:RealManFK(),lambda:RealManIK(kin.limits)):
             for dep in edges[name]:visit(dep)
             visiting.remove(name);done.add(name)
         for name in edges:visit(name)
-        for path in [*package.rglob('*.py'),*(ROOT/'scripts').rglob('*.py'),*(ROOT/'tests').glob('*.py')]:
+        for path in [*package.rglob('*.py'), *(ROOT/'scripts').rglob('*.py'),
+                     *(ROOT/'tools').glob('*.py'), *(ROOT/'tests').glob('*.py')]:
             for node in ast.walk(ast.parse(path.read_text())):
                 if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute):
                     self.assertFalse(ast.unparse(node.func).startswith('sys.path.'),str(path))
@@ -236,7 +237,8 @@ for constructor in (lambda:RealManFK(),lambda:RealManIK(kin.limits)):
 
     def test_existing_argparse_entries_help_from_other_directory(self):
         # Builders have no argparse interface and are exercised by byte-for-byte asset tests.
-        script_paths = {name:path for name,path in SCRIPT_PATHS.items() if not name.startswith('build_')}
+        script_paths = {name: ROOT/'scripts'/path for name, path in SCRIPT_PATHS.items()
+                        if not name.startswith('build_')}
         # Include every actual argparse/shared-CLI entry, including later task additions.
         for path in (ROOT/'scripts').rglob('*.py'):
             imports = [node for node in ast.walk(ast.parse(path.read_text()))
@@ -245,14 +247,15 @@ for constructor in (lambda:RealManFK(),lambda:RealManIK(kin.limits)):
                    or (isinstance(node, ast.ImportFrom) and
                        (node.module=='argparse' or (node.module or '').endswith('cli.tabletop_cartesian')))
                    for node in imports):
-                script_paths[path.stem] = str(path.relative_to(ROOT/'scripts'))
+                script_paths[path.stem] = path
+        script_paths.update((path.stem, path) for path in (ROOT/'tools').glob('*.py'))
         for name,script_path in sorted(script_paths.items()):
             if name in ('train_ppo_reach','evaluate_ppo_reach','probe_reach_env') and util.find_spec('stable_baselines3') is None:
                 continue
             if name.startswith('plot_') and util.find_spec('matplotlib') is None:
                 continue
             with self.subTest(script=name):
-                result = subprocess.run([sys.executable,'-I',str(ROOT/'scripts'/script_path),'--help'],
+                result = subprocess.run([sys.executable,'-I',str(script_path),'--help'],
                                         cwd='/tmp',capture_output=True,text=True,timeout=30)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertIn('usage:',result.stdout)

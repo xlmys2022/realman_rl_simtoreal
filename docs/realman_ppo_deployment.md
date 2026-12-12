@@ -36,7 +36,7 @@ python -I scripts/deploy/grasp_real_cube.py ppo --ip "$CONTROLLER_IP" --execute
 
 ```bash
 # 查看器终端
-python -I -m realman_rl_simtoreal.monitoring.communication_monitor
+python -I tools/communication_monitor.py
 
 # 部署终端
 REALMAN_SDK_OBSERVER=realman_rl_simtoreal.monitoring.communication_monitor:create_publisher \
