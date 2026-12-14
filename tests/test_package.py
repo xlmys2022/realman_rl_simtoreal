@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from realman_rl_simtoreal.paths import PROJECT_ROOT as ROOT
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT as ROOT
 
 
 SCRIPT_PATHS = {'train_ppo_tabletop_cartesian':'train/train_ppo_tabletop_cartesian.py',
@@ -55,24 +55,26 @@ class PackageTests(unittest.TestCase):
 import sys
 import realman_rl_simtoreal as package
 import realman_rl_simtoreal.simulation
-import realman_rl_simtoreal.vendor
+import realman_rl_simtoreal.hardware.vendor
 import realman_rl_simtoreal.tasks
 import realman_rl_simtoreal.rl
+import realman_rl_simtoreal.rl.algorithms
 import realman_rl_simtoreal.rl.common
-import realman_rl_simtoreal.robot
-import realman_rl_simtoreal.control
-import realman_rl_simtoreal.monitoring
-import realman_rl_simtoreal.utils
+import realman_rl_simtoreal.rl.policies
+import realman_rl_simtoreal.robot.model
+import realman_rl_simtoreal.robot.control
+import realman_rl_simtoreal.robot.perception
+import realman_rl_simtoreal.common.monitoring
+import realman_rl_simtoreal.common
 import realman_rl_simtoreal.evaluation
 import realman_rl_simtoreal.apps.cli
 import realman_rl_simtoreal.apps.training
 import realman_rl_simtoreal.apps.visualization
 import realman_rl_simtoreal.hardware
-import realman_rl_simtoreal.deployment
-import realman_rl_simtoreal.envs.reach
-import realman_rl_simtoreal.envs.grasp
+import realman_rl_simtoreal.apps.deployment
 import realman_rl_simtoreal.tasks.reach
 import realman_rl_simtoreal.tasks.grasp
+import realman_rl_simtoreal.tasks.insertion
 import realman_rl_simtoreal.simulation.physics
 import realman_rl_simtoreal.simulation.motion
 import realman_rl_simtoreal.simulation.devices
@@ -86,9 +88,9 @@ assert not any(n in sys.modules for n in ('mujoco','glfw','Robotic_Arm','torch',
 import os,sys
 os.environ.pop('PYGLFW_LIBRARY_VARIANT',None)
 before=os.environ.get('PYGLFW_LIBRARY_VARIANT')
-from realman_rl_simtoreal.paths import PROJECT_ROOT, DEFAULT_SCENE, DEFAULT_URDF
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT, DEFAULT_SCENE, DEFAULT_URDF
 from realman_rl_simtoreal.simulation.physics.model import load_model, initialize
-from realman_rl_simtoreal.control.kinematics import Kinematics
+from realman_rl_simtoreal.robot.control.kinematics import Kinematics
 assert sys.flags.isolated and '/nonexistent/ros/python' not in sys.path
 assert DEFAULT_SCENE.is_file() and DEFAULT_URDF.is_file()
 assert (PROJECT_ROOT/'pyproject.toml').is_file()
@@ -112,10 +114,10 @@ class BlockSDK(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0,BlockSDK())
 from realman_rl_simtoreal.simulation.physics.model import load_model,initialize
 from realman_rl_simtoreal.simulation.physics.joint_control import run_segment
-from realman_rl_simtoreal.control.kinematics import Kinematics
+from realman_rl_simtoreal.robot.control.kinematics import Kinematics
 from realman_rl_simtoreal.simulation.motion.traditional_ee_control import check_motion
-from realman_rl_simtoreal.vendor.realman_fk import RealManFK,SDKUnavailable
-from realman_rl_simtoreal.vendor.realman_ik import RealManIK
+from realman_rl_simtoreal.hardware.vendor.realman_fk import RealManFK,SDKUnavailable
+from realman_rl_simtoreal.hardware.vendor.realman_ik import RealManIK
 model,jids,aids=load_model(gravity_compensation=True)
 data=initialize(model); kin=Kinematics(model)
 target=kin.home_position+[.005,0,0]
@@ -158,10 +160,13 @@ for constructor in (lambda:RealManFK(),lambda:RealManIK(kin.limits)):
         self.assertTrue(direct['dir_info']['editable'])
         from setuptools import find_packages
         discovered = set(find_packages(where=str(ROOT/'src'), include=['realman_rl_simtoreal*']))
-        for suffix in ('tasks.reach', 'tasks.grasp', 'envs.reach', 'envs.grasp',
+        self.assertEqual({name.split('.')[1] for name in discovered if '.' in name},
+                         {'apps', 'common', 'evaluation', 'hardware', 'rl', 'robot', 'simulation', 'tasks'})
+        for suffix in ('tasks.reach', 'tasks.grasp', 'tasks.insertion',
                        'simulation.physics', 'simulation.motion', 'simulation.devices', 'simulation.runtime',
-                       'rl', 'rl.common', 'robot', 'control', 'monitoring', 'utils', 'evaluation',
-                       'apps.cli', 'apps.training', 'apps.visualization', 'hardware', 'deployment'):
+                       'rl.algorithms', 'rl.policies', 'rl.common', 'robot.model', 'robot.control',
+                       'robot.perception', 'common.monitoring', 'hardware.vendor',
+                       'apps.cli', 'apps.training', 'apps.visualization', 'apps.deployment'):
             self.assertIn('realman_rl_simtoreal.'+suffix, discovered)
 
     def test_canonical_import_graph_has_no_scripts_or_cycles(self):
@@ -185,34 +190,39 @@ for constructor in (lambda:RealManFK(),lambda:RealManIK(kin.limits)):
                 self.assertFalse(any(n=='scripts' or n.startswith('scripts.') for n in imports))
                 self.assertFalse(any(n == 'experiments' or n.startswith(('experiments.', 'realman_rl_simtoreal.experiments'))
                                      for n in imports))
-                if '.envs.' in name or '.tasks.' in name:
+                if '.tasks.' in name:
                     self.assertFalse(any(n.startswith(('realman_rl_simtoreal.rl',
                                                        'realman_rl_simtoreal.imitation',
                                                        'realman_rl_simtoreal.evaluation')) for n in imports))
                 if '.evaluation.' in name:
                     self.assertFalse(any(n.startswith(('torch','stable_baselines3',
+                        'realman_rl_simtoreal.rl.algorithms','realman_rl_simtoreal.rl.policies',
                         'realman_rl_simtoreal.rl.ppo','realman_rl_simtoreal.rl.sac',
                         'realman_rl_simtoreal.imitation')) for n in imports))
                 if '.rl.common.' in name:
                     self.assertFalse(any(n.startswith(('realman_rl_simtoreal.evaluation.reach',
                         'realman_rl_simtoreal.evaluation.grasp_lift')) for n in imports))
-                if '.rl.common.' in name or name=='realman_rl_simtoreal.rl.ppo':
+                if '.rl.common.' in name or name=='realman_rl_simtoreal.rl.algorithms.ppo_reach':
                     self.assertFalse(any(n.startswith(('realman_rl_simtoreal.rl.sac',
                                                        'realman_rl_simtoreal.imitation')) for n in imports))
-                if name.startswith(('realman_rl_simtoreal.simulation.', 'realman_rl_simtoreal.envs.',
-                                    'realman_rl_simtoreal.tasks.', 'realman_rl_simtoreal.evaluation.')):
+                if name.startswith(('realman_rl_simtoreal.simulation.', 'realman_rl_simtoreal.tasks.',
+                                    'realman_rl_simtoreal.evaluation.')):
                     self.assertFalse(any(n.startswith('realman_rl_simtoreal.apps') for n in imports))
                 if '.hardware.' in name or '.simulation.' in name or '.tasks.' in name:
-                    self.assertFalse(any(n.startswith('realman_rl_simtoreal.deployment') for n in imports))
+                    self.assertFalse(any(n.startswith('realman_rl_simtoreal.apps.deployment') for n in imports))
                 if '.hardware.' in name:
                     self.assertFalse(any(n.startswith(('realman_rl_simtoreal.rl',
-                        'realman_rl_simtoreal.tasks','realman_rl_simtoreal.monitoring')) for n in imports))
+                        'realman_rl_simtoreal.tasks','realman_rl_simtoreal.common.monitoring')) for n in imports))
                 if '.simulation.' in name or '.tasks.' in name:
                     self.assertFalse(any(n.startswith('realman_rl_simtoreal.hardware') for n in imports))
                 if '.simulation.' in name:
-                    self.assertFalse(any(n.startswith(('realman_rl_simtoreal.vendor','realman_rl_simtoreal.rl','realman_rl_simtoreal.imitation','realman_rl_simtoreal.tasks','realman_rl_simtoreal.utils',
-                                                       'realman_rl_simtoreal.apps.visualization.viewer',
-                                                       'realman_rl_simtoreal.evaluation')) for n in imports))
+                    self.assertFalse(any(n.startswith(('realman_rl_simtoreal.rl','realman_rl_simtoreal.imitation',
+                                                       'realman_rl_simtoreal.tasks','realman_rl_simtoreal.evaluation'))
+                                         for n in imports))
+                    # MuJoCo loads scene paths but does not use logging or experiment helpers.
+                    for n in imports:
+                        if n.startswith('realman_rl_simtoreal.common.'):
+                            self.assertTrue(n.startswith('realman_rl_simtoreal.common.paths'), n)
                 edges[name].update(n for n in imports if n in modules)
         done,visiting=set(),set()
         def visit(name):

@@ -10,7 +10,7 @@ import unittest
 
 import numpy as np
 
-from realman_rl_simtoreal.paths import PROJECT_ROOT
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
 
 
 def read(path):
@@ -41,14 +41,14 @@ from pathlib import Path
 import mujoco,numpy as np
 class Block(importlib.abc.MetaPathFinder):
  def find_spec(self,name,*args):
-  if any(s in name for s in ('realman_rl_simtoreal.imitation','realman_rl_simtoreal.rl.sac','Robotic_Arm','realman_rl_simtoreal.vendor')):
+  if any(s in name for s in ('realman_rl_simtoreal.imitation','realman_rl_simtoreal.rl.sac','Robotic_Arm','realman_rl_simtoreal.hardware.vendor')):
    raise AssertionError('BC/SDK import forbidden: '+name)
 sys.meta_path.insert(0,Block())
-from realman_rl_simtoreal.paths import PROJECT_ROOT
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
 from realman_rl_simtoreal.evaluation import reach as evaluation, baselines
 def forbidden(*a,**kw):raise AssertionError('SAC weights/expert actions forbidden')
 evaluation.rule_action=baselines.rule_action=forbidden
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
 old_env_step,old_physics=ReachEnv.step,mujoco.mj_step
 active={};counts=dict(env_steps=0,physics_steps=0)
 def physical(model,data):
@@ -83,7 +83,7 @@ print(json.dumps(result['timing']))
             cls.folder.parent.mkdir(parents=True,exist_ok=True)
             (cls.folder.parent/'smoke_process.log').write_text(proc.stdout+proc.stderr)
             if proc.returncode:raise AssertionError(proc.stdout+proc.stderr)
-        from realman_rl_simtoreal.rl.ppo import load_ppo
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import load_ppo
         cls.model,cls.transform,cls.config=load_ppo(cls.folder/'final/model.zip')
         cls.initial,_,_=load_ppo(cls.folder/'initial/model.zip')
         cls.summary=read(cls.folder/'summary.json')
@@ -94,7 +94,7 @@ print(json.dumps(result['timing']))
     def test_dict_features_and_native_policy_architecture(self):
         import torch
         from stable_baselines3.common.policies import MultiInputActorCriticPolicy
-        from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+        from realman_rl_simtoreal.tasks.reach.env import ReachEnv
         from realman_rl_simtoreal.tasks.reach.observation import ReachTransform
         self.assertIsInstance(self.model.policy,MultiInputActorCriticPolicy)
         self.assertEqual(self.model.policy.features_extractor.features_dim,33)
@@ -116,7 +116,7 @@ print(json.dumps(result['timing']))
         np.testing.assert_array_equal(self.initial.policy.log_std.detach().numpy(),np.zeros(3))
 
     def test_single_complete_rollout_and_real_update_counts(self):
-        from realman_rl_simtoreal.rl.ppo import optimizer_steps
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import optimizer_steps
         self.assertEqual(self.summary['status'],'completed')
         for key,value in dict(requested_timesteps=128,actual_timesteps=512,
             planned_complete_rollout_timesteps=512,completed_rollout_updates=1,
@@ -127,7 +127,7 @@ print(json.dumps(result['timing']))
         self.assertFalse(hasattr(self.model,'replay_buffer'))
 
     def test_actor_and_value_parameters_really_updated(self):
-        from realman_rl_simtoreal.rl.ppo import parameter_hashes
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import parameter_hashes
         self.assertTrue(self.summary['actor_updated']);self.assertTrue(self.summary['critic_updated'])
         self.assertEqual(parameter_hashes(self.initial),self.summary['initial_parameter_hashes'])
         self.assertEqual(parameter_hashes(self.model),self.summary['final_parameter_hashes'])
@@ -136,7 +136,7 @@ print(json.dumps(result['timing']))
 
     def test_rollout_advantages_returns_losses_are_finite(self):
         import torch
-        from realman_rl_simtoreal.rl.ppo import TRAIN_METRICS
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import TRAIN_METRICS
         with np.load(self.folder/'final/last_rollout.npz') as data:
             for name in data.files:self.assertTrue(np.isfinite(data[name]).all(),name)
             self.assertEqual(data['advantages'].size,512)
@@ -183,7 +183,7 @@ print(json.dumps(result['timing']))
 
     def test_independent_evaluation_does_not_update_network_or_rng(self):
         import torch
-        from realman_rl_simtoreal.rl.ppo import parameter_hashes
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import parameter_hashes
         from realman_rl_simtoreal.evaluation.reach import evaluate_ppo
         before=parameter_hashes(self.model);state=torch.random.get_rng_state().clone()
         config=dict(self.config['environment'],max_episode_steps=2)
@@ -195,7 +195,7 @@ print(json.dumps(result['timing']))
         self.assertEqual(self.model.num_timesteps,512);self.assertTrue(a['parameters_unchanged'])
 
     def test_fixed_target_scope_is_not_random_generalization(self):
-        from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+        from realman_rl_simtoreal.tasks.reach.env import ReachEnv
         from realman_rl_simtoreal.tasks.reach.config import ppo_environment_config as environment_config
         with ReachEnv(**environment_config()) as env:
             a,_=env.reset(seed=87000);b,_=env.reset(seed=88000)
@@ -225,7 +225,7 @@ print(json.dumps(result['timing']))
             gravity_compensation=True).items():self.assertEqual(env[key],value)
         # Wider workspace parameters change sampling/control dispatch. Legacy
         # rollout fixtures exercise those behaviors; these formulas stay frozen.
-        env_path='src/realman_rl_simtoreal/envs/reach/reach_env.py'
+        env_path='src/realman_rl_simtoreal/tasks/reach/env.py'
         self.assertEqual({k:v for k,v in asset_hashes().items() if k!=env_path},
                          {k:v for k,v in self.config['assets'].items() if k!=env_path})
         contract=read(PROJECT_ROOT/'tests/fixtures/reach_env_legacy_contract.json')
@@ -282,7 +282,7 @@ print(json.dumps(result['timing']))
         self.assertNotIn('evaluation_success.png',missing['generated'])
 
     def test_interval_validation_and_wrong_algorithm_refused(self):
-        from realman_rl_simtoreal.rl.ppo import crossed_thresholds, load_ppo
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import crossed_thresholds, load_ppo
         self.assertEqual(crossed_thresholds(512,1024,300),[600,900])
         with self.assertRaises(ValueError):crossed_thresholds(0,512,0)
         with self.assertRaises(ValueError):script('train_ppo_reach').train(Path(self.temp.name)/'invalid',n_steps=512,batch_size=63)

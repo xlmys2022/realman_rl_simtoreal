@@ -10,10 +10,10 @@ from threading import Event, Thread
 import cv2
 import numpy as np
 
-from realman_rl_simtoreal.paths import OUTPUTS
-from realman_rl_simtoreal.perception.rgbd import orange_mask
-from realman_rl_simtoreal.tasks.grasp.tabletop_cartesian import CartesianTabletopConfig
-from realman_rl_simtoreal.utils.artifacts import write_json
+from realman_rl_simtoreal.common.paths import OUTPUTS
+from realman_rl_simtoreal.robot.perception.rgbd import orange_mask
+from realman_rl_simtoreal.tasks.grasp.config import CartesianTabletopConfig
+from realman_rl_simtoreal.common.artifacts import write_json
 
 
 HSV_LIMITS = (179, 255, 255)

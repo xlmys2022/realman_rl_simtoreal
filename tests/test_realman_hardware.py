@@ -15,7 +15,7 @@ from realman_rl_simtoreal.hardware import HardwareError, HardwareTimeout
 from realman_rl_simtoreal.hardware.cartesian_servo import RealManCartesianServo
 from realman_rl_simtoreal.hardware.gripper import RealManGripper
 from realman_rl_simtoreal.hardware.realman import RealManArm
-from realman_rl_simtoreal.robot.realman_config import REALMAN_HARDWARE
+from realman_rl_simtoreal.robot.model.realman_config import REALMAN_HARDWARE
 from realman_rl_simtoreal.hardware.safety import GripperLimits, GripperOpeningLimits, MotionLimits, MotionSafetyError
 
 
@@ -325,7 +325,7 @@ class ArmTests(unittest.TestCase):
         self.client.rm_set_arm_stop.assert_called_once()
 
     def test_sdk_observer_keeps_calls_and_reports_original_responses(self):
-        factory = 'realman_rl_simtoreal.monitoring.communication_monitor:create_publisher'
+        factory = 'realman_rl_simtoreal.common.monitoring.communication_monitor:create_publisher'
         self.client.rm_movel.return_value = -2
 
         def exercise():
@@ -343,7 +343,7 @@ class ArmTests(unittest.TestCase):
 
         transport = MagicMock()
         with (patch.dict(os.environ, {'REALMAN_SDK_OBSERVER': factory}),
-              patch('realman_rl_simtoreal.monitoring.communication_monitor.socket.socket', return_value=transport)):
+              patch('realman_rl_simtoreal.common.monitoring.communication_monitor.socket.socket', return_value=transport)):
             self.assertEqual(exercise(), baseline)
         rows = [json.loads(call.args[0]) for call in transport.sendto.call_args_list]
         move = [row for row in rows if row['operation'] == 'rm_movel']
@@ -358,6 +358,15 @@ class ArmTests(unittest.TestCase):
         self.assertEqual(replies['rm_get_gripper_state']['actpos'], 421)
         self.assertEqual(replies['rm_get_arm_current_trajectory']['trajectory_type'], 0)
         self.assertNotIn('rm_set_timeout', replies)
+
+    def test_original_sdk_observer_setting_still_loads_the_publisher(self):
+        from realman_rl_simtoreal.hardware.sdk import _load_observer
+
+        factory = 'realman_rl_simtoreal.monitoring.communication_monitor:create_publisher'
+        with (patch.dict(os.environ, {'REALMAN_SDK_OBSERVER': factory}),
+              patch('realman_rl_simtoreal.common.monitoring.communication_monitor.create_publisher') as publish):
+            self.assertIs(_load_observer('127.0.0.1', 8080), publish.return_value)
+            publish.assert_called_once_with('127.0.0.1', 8080)
 
     def test_sdk_observer_failure_does_not_retry_or_replace_a_call(self):
         observer = Mock()

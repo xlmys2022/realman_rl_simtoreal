@@ -6,7 +6,7 @@ from multiprocessing import Pool
 
 def evaluate(args, start, stop):
     from realman_rl_simtoreal.evaluation.insertion import evaluate_batch
-    from realman_rl_simtoreal.rl.ppo_insertion import load
+    from realman_rl_simtoreal.rl.algorithms.ppo_insertion import load
     from realman_rl_simtoreal.tasks.insertion.config import InsertionConfig
     model, saved = load(args.model)
     return evaluate_batch(model, InsertionConfig(**saved['environment']), args.level, range(start, stop))
@@ -24,7 +24,7 @@ if __name__ == '__main__':
     if min(args.episodes, args.workers) < 1 or args.seed_start < 0:
         parser.error('Invalid episode count, workers or seed')
     from realman_rl_simtoreal.evaluation.insertion import summarize
-    from realman_rl_simtoreal.utils.artifacts import write_json, file_sha256
+    from realman_rl_simtoreal.common.artifacts import write_json, file_sha256
     stop = args.seed_start+args.episodes
     batch = (args.episodes+args.workers-1)//args.workers
     jobs = [(args, i, min(i+batch, stop)) for i in range(args.seed_start, stop, batch)]

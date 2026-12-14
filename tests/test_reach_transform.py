@@ -5,10 +5,10 @@ import unittest
 import numpy as np
 from gymnasium.utils.env_checker import check_env
 
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
 from realman_rl_simtoreal.evaluation.reach import evaluate
 from realman_rl_simtoreal.tasks.reach.observation import ReachTransform
-from realman_rl_simtoreal.envs.reach.wrappers import ScaledReachObservation
+from realman_rl_simtoreal.tasks.reach.wrappers import ScaledReachObservation
 from realman_rl_simtoreal.tasks.reach.config import ENV_CONFIG
 
 

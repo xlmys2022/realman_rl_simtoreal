@@ -5,9 +5,9 @@ import unittest
 
 import numpy as np
 
-from realman_rl_simtoreal.monitoring.communication import collect_communication_telemetry
+from realman_rl_simtoreal.common.monitoring.communication import collect_communication_telemetry
 from realman_rl_simtoreal.hardware import HardwareTimeout
-from realman_rl_simtoreal.robot.state import ArmState, GripperState
+from realman_rl_simtoreal.robot.model.state import ArmState, GripperState
 
 
 class Clock:

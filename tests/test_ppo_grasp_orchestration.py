@@ -7,16 +7,16 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from realman_rl_simtoreal.control.joint_path import find_observation_route, joint_edge_samples
+from realman_rl_simtoreal.robot.control.joint_path import find_observation_route, joint_edge_samples
 from realman_rl_simtoreal.hardware.gripper_calibration import load_gripper_calibration
-from realman_rl_simtoreal.deployment.ppo_grasp import ForceGripWindow, GraspSession, execute_ppo_grasp
+from realman_rl_simtoreal.apps.deployment.ppo_grasp import ForceGripWindow, GraspSession, execute_ppo_grasp
 from realman_rl_simtoreal.hardware.cartesian_servo import RealManCartesianServo, guard_cartesian_feedback
 from realman_rl_simtoreal.hardware.communication import FeedbackCycle
 from realman_rl_simtoreal.hardware import HardwareTimeout
-from realman_rl_simtoreal.robot.state import GripperState
+from realman_rl_simtoreal.robot.model.state import GripperState
 from realman_rl_simtoreal.hardware.safety import MotionLimits, MotionSafetyError, MotionSpeedMonitor
-from realman_rl_simtoreal.paths import PROJECT_ROOT
-from realman_rl_simtoreal.robot.state import CartesianFeedback
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
+from realman_rl_simtoreal.robot.model.state import CartesianFeedback
 
 
 class PPOGraspOrchestrationTests(unittest.TestCase):
@@ -240,7 +240,7 @@ class TransportRegressionTests(unittest.TestCase):
         transport.pregrasp_target = None
         preview = dict(cube_center_base_m=[.329, -.022, -.030], pregrasp_tcp_base_m=[.329, -.022, -.00605])
         transport._capture_start = Mock()
-        with patch('realman_rl_simtoreal.deployment.ppo_grasp.require_grip_plus'):
+        with patch('realman_rl_simtoreal.apps.deployment.ppo_grasp.require_grip_plus'):
             transport._capture_start.return_value = (None, None, dict(final_cube_center_base_m=[.329, -.026, -.030]))
             with self.assertRaisesRegex(MotionSafetyError, '确认期间方块中心偏移'):
                 transport.capture_confirmed_start({'collision_stage': 4}, reach_preview=preview)

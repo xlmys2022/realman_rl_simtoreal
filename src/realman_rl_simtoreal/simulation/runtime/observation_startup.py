@@ -2,8 +2,8 @@
 import math
 import numpy as np
 from ..physics.model import require
-from ...control.joint_path import observation_solution
-from ...robot.observation_poses import startup_contract
+from ...robot.control.joint_path import observation_solution
+from ...robot.model.observation_poses import startup_contract
 
 
 def move_to_observation(runtime, tick=None):

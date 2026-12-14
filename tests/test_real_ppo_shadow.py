@@ -8,10 +8,10 @@ import numpy as np
 
 os.environ.setdefault('MUJOCO_GL', 'egl')
 
-from realman_rl_simtoreal.deployment.policies import DEFAULT_PPO_CHECKPOINT, RealPPOShadow
-from realman_rl_simtoreal.envs.factory import make_tabletop_cartesian_env
+from realman_rl_simtoreal.apps.deployment.policies import DEFAULT_PPO_CHECKPOINT, RealPPOShadow
+from realman_rl_simtoreal.tasks.factory import make_tabletop_cartesian_env
 from realman_rl_simtoreal.rl.common.inference import deterministic_action
-from realman_rl_simtoreal.robot.state import CartesianFeedback
+from realman_rl_simtoreal.robot.model.state import CartesianFeedback
 
 
 @unittest.skipUnless(DEFAULT_PPO_CHECKPOINT.is_file(), '需要本机实测迁移检查点')

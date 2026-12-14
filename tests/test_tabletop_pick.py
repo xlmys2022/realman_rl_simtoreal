@@ -12,7 +12,7 @@ import mujoco
 import numpy as np
 import torch
 
-from realman_rl_simtoreal.paths import PROJECT_ROOT
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
 from experiments.legacy.tabletop_pick_env import TabletopPickEnv
 from experiments.legacy.tabletop_joint_ppo import (
     PPOTabletopEnv,ENCODING,REWARD,encode,environment_config,potential,

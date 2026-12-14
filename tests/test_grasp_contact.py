@@ -8,7 +8,7 @@ from unittest.mock import patch
 import mujoco
 import numpy as np
 
-from realman_rl_simtoreal.paths import PROJECT_ROOT, GRIPPER_SCENE, GRIPPER_ASSETS
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT, GRIPPER_SCENE, GRIPPER_ASSETS
 from realman_rl_simtoreal.simulation.physics import joint_control as control
 from realman_rl_simtoreal.simulation.devices.mujoco_gripper import Gripper
 from realman_rl_simtoreal.simulation.physics.grasp_contact import (

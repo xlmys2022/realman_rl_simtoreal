@@ -10,8 +10,8 @@ import xml.etree.ElementTree as ET
 
 import mujoco
 
-from realman_rl_simtoreal.paths import GRASP_CONTACT_SCENE, ROBOT_MODEL, TABLETOP_PICK_SCENE
-from realman_rl_simtoreal.robot.gripper import SIGNS, width_to_angle
+from realman_rl_simtoreal.common.paths import GRASP_CONTACT_SCENE, ROBOT_MODEL, TABLETOP_PICK_SCENE
+from realman_rl_simtoreal.robot.model.gripper import SIGNS, width_to_angle
 
 
 def build():

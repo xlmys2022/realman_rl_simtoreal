@@ -58,14 +58,14 @@ def main(argv=None):
     if args.command=='evaluate':
         if args.json.exists():parser.error('Choose a new JSON path')
         if args.episodes<1:parser.error('Positive episode count required')
-        from ...rl.ppo_cartesian import load, write_json
-        from realman_rl_simtoreal.evaluation.tabletop_cartesian import evaluate_ppo as execute
+        from ...rl.algorithms.ppo_grasp import load, write_json
+        from realman_rl_simtoreal.evaluation.grasp import evaluate_ppo as execute
         model,config=load(args.model)
         result=execute(model,config,range(args.seed_start,args.seed_start+args.episodes),full=not args.saved_task,
                        observation_pose=args.observation_pose,object_radius=args.object_radius,
                        scene_profile=args.scene_profile,hand_eye_file=args.hand_eye_file,
                        detailed_metrics=args.metrics or args.compact,compact=args.compact)
-        from ...utils.artifacts import file_sha256
+        from ...common.artifacts import file_sha256
         if args.metrics or args.compact:
             result['checkpoint_sha256'] = file_sha256(args.model)
         write_json(args.json,result);print(result['summary']);return int(result['summary']['successes']!=args.episodes)

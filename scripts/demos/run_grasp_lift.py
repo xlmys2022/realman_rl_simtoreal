@@ -8,8 +8,8 @@ import time
 from realman_rl_simtoreal.apps.visualization.viewer import configure_backend, passive_viewer
 configure_backend()
 
-from realman_rl_simtoreal.envs.grasp.grasp_lift_env import GraspLiftEnv
-from realman_rl_simtoreal.paths import OUTPUTS
+from realman_rl_simtoreal.tasks.grasp.lift_env import GraspLiftEnv
+from realman_rl_simtoreal.common.paths import OUTPUTS
 from realman_rl_simtoreal.rl.common.artifacts import write_json
 from realman_rl_simtoreal.evaluation.grasp_lift import rollout, summarize
 from realman_rl_simtoreal.evaluation.grasp_lift import experiment_metadata

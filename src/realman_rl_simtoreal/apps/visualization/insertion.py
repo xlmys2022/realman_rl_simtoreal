@@ -4,11 +4,11 @@ from pathlib import Path
 import mujoco
 from PIL import Image, ImageDraw, ImageFont
 
-from ...envs.insertion.insertion_env import InsertionEnv
+from ...tasks.insertion.env import InsertionEnv
 from ...evaluation.insertion import rollout
-from ...rl.ppo_insertion import load
+from ...rl.algorithms.ppo_insertion import load
 from ...tasks.insertion.config import InsertionConfig
-from ...utils.artifacts import write_json
+from ...common.artifacts import write_json
 
 
 def camera(lookat, distance, azimuth, elevation):

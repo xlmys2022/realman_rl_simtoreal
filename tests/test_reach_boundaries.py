@@ -8,9 +8,9 @@ from gymnasium.utils.env_checker import check_env
 import mujoco
 import numpy as np
 
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
-from realman_rl_simtoreal.paths import PROJECT_ROOT, ROBOT_MODEL
-from realman_rl_simtoreal.control.kinematics import IKResult
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT, ROBOT_MODEL
+from realman_rl_simtoreal.robot.control.kinematics import IKResult
 from realman_rl_simtoreal.simulation.physics import joint_control as control
 
 
@@ -70,7 +70,7 @@ class ReachBoundaryTests(unittest.TestCase):
         candidate=e.kinematics.home_q.copy();candidate[0]+=np.deg2rad(6)
         answer=IKResult(True,candidate,1,0,0)
         with patch.object(e.kinematics,'solve_ik',return_value=answer),patch(
-                'realman_rl_simtoreal.envs.reach.reach_env.check_motion',side_effect=AssertionError('Do not preflight rejected candidate')):
+                'realman_rl_simtoreal.tasks.reach.env.check_motion',side_effect=AssertionError('Do not preflight rejected candidate')):
             _,_,t,tr,info=e.step([1,0,0])
         self.assertFalse(t or tr)
         self.assertEqual(info['rejection_reason'],'joint_command_limit')

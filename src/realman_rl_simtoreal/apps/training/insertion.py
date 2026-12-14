@@ -5,15 +5,15 @@ from time import perf_counter
 import torch
 from stable_baselines3.common.callbacks import BaseCallback
 
-from ...envs.insertion.insertion_env import InsertionEnv
-from ...paths import INSERTION_SCENE
+from ...tasks.insertion.env import InsertionEnv
+from ...common.paths import INSERTION_SCENE
 from ...rl.common.artifacts import cartesian_provenance
 from ...rl.common.env_factory import grasp_training_vector
-from ...rl.ppo_cartesian import save
-from ...rl.ppo_insertion import contract, make_model
+from ...rl.algorithms.ppo_grasp import save
+from ...rl.algorithms.ppo_insertion import contract, make_model
 from ...tasks.insertion.config import InsertionConfig
 from ...tasks.insertion.geometry import LEVELS
-from ...utils.artifacts import append_json, empty_directory, dependency_versions, write_json
+from ...common.artifacts import append_json, empty_directory, dependency_versions, write_json
 
 
 class Curriculum(BaseCallback):

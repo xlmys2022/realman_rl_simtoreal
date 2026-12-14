@@ -1,7 +1,7 @@
 """提供模型参数和优化器指纹、Reach 来源摘要，并转发历史文件操作入口。"""
 import hashlib
-from ...paths import PROJECT_ROOT, TABLETOP_CARTESIAN_SCENE
-from ...utils.artifacts import append_json, empty_directory, file_hashes, runtime_versions, write_json
+from ...common.paths import PROJECT_ROOT, TABLETOP_CARTESIAN_SCENE
+from ...common.artifacts import append_json, empty_directory, file_hashes, runtime_versions, write_json
 
 
 def versions():
@@ -13,8 +13,8 @@ def versions():
 def asset_hashes():
     files = [p for p in (PROJECT_ROOT/'assets/robots/rml63').rglob('*') if p.is_file()]
     files += [PROJECT_ROOT/'src/realman_rl_simtoreal'/name for name in
-              ('envs/reach/reach_env.py', 'envs/reach/sequence_reach_env.py', 'envs/factory.py',
-               'control/kinematics.py', 'simulation/physics/joint_control.py', 'simulation/physics/model.py')]
+              ('tasks/reach/env.py', 'tasks/reach/sequence_env.py', 'tasks/factory.py',
+               'robot/control/kinematics.py', 'simulation/physics/joint_control.py', 'simulation/physics/model.py')]
     return file_hashes(files, root=PROJECT_ROOT)
 
 

@@ -1,7 +1,7 @@
 """从 MuJoCo 腕部相机采样 RGB 和米制深度，生成感知模块共用的 RgbdFrame。"""
 import mujoco
 import numpy as np
-from ...perception.rgbd import RgbdFrame
+from ...robot.perception.rgbd import RgbdFrame
 from .camera_geometry import OPTICAL_TO_MUJOCO, intrinsic_matrix
 
 

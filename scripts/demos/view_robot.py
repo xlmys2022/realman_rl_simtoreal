@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import time
 
-from realman_rl_simtoreal.paths import DEFAULT_URDF as DEFAULT_MODEL
+from realman_rl_simtoreal.common.paths import DEFAULT_URDF as DEFAULT_MODEL
 from realman_rl_simtoreal.apps.visualization.viewer import configure_backend, passive_viewer
 
 

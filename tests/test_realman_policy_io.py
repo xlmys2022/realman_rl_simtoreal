@@ -9,17 +9,17 @@ import numpy as np
 
 os.environ.setdefault('MUJOCO_GL', 'egl')
 
-from realman_rl_simtoreal.perception.calibration import load_calibration
-from realman_rl_simtoreal.deployment.policies import RealVisualPolicyIO
-from realman_rl_simtoreal.envs.factory import make_tabletop_cartesian_env
-from realman_rl_simtoreal.evaluation.tabletop_cartesian import evaluate
-from realman_rl_simtoreal.robot.realman_config import REALMAN_TABLETOP
-from realman_rl_simtoreal.robot.gripper import MAX_WIDTH
-from realman_rl_simtoreal.robot.gripper import CONTACT_MEASUREMENT
-from realman_rl_simtoreal.robot.observation_poses import startup_contract
-from realman_rl_simtoreal.tasks.grasp.tabletop_cartesian import CartesianTabletopConfig
-from realman_rl_simtoreal.robot.state import CartesianFeedback
-from realman_rl_simtoreal.tasks.grasp.tabletop_policy_io import (
+from realman_rl_simtoreal.robot.perception.calibration import load_calibration
+from realman_rl_simtoreal.apps.deployment.policies import RealVisualPolicyIO
+from realman_rl_simtoreal.tasks.factory import make_tabletop_cartesian_env
+from realman_rl_simtoreal.evaluation.grasp import evaluate
+from realman_rl_simtoreal.robot.model.realman_config import REALMAN_TABLETOP
+from realman_rl_simtoreal.robot.model.gripper import MAX_WIDTH
+from realman_rl_simtoreal.robot.model.gripper import CONTACT_MEASUREMENT
+from realman_rl_simtoreal.robot.model.observation_poses import startup_contract
+from realman_rl_simtoreal.tasks.grasp.config import CartesianTabletopConfig
+from realman_rl_simtoreal.robot.model.state import CartesianFeedback
+from realman_rl_simtoreal.tasks.grasp.policy_io import (
     JAW_WIDTH_SCALE_M, VisualPolicyObserver, action_contract,
     decode_cartesian_action, vision_contract,
 )
@@ -114,7 +114,7 @@ class TestPolicyAction(unittest.TestCase):
                                                  observation_source='rgbd_hsv')
                 saved = dict(schema=2, environment=config.to_dict(), contact_measurement=CONTACT_MEASUREMENT,
                              startup_contract=startup_contract(config.observation_pose, source))
-                with patch('realman_rl_simtoreal.evaluation.tabletop_cartesian.TabletopEnv',
+                with patch('realman_rl_simtoreal.evaluation.grasp.TabletopEnv',
                            side_effect=RuntimeError('target config captured')) as factory:
                     with self.assertRaisesRegex(RuntimeError, 'target config captured'):
                         evaluate(None, saved, [997100], action_shape=(4,), scene_profile=target, object_radius=radius)

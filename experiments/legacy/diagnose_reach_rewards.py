@@ -9,8 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
-from realman_rl_simtoreal.rl.ppo import PPO_CONFIG
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
+from realman_rl_simtoreal.rl.algorithms.ppo_reach import PPO_CONFIG
 from realman_rl_simtoreal.tasks.reach.config import ENV_CONFIG, task_environment
 from realman_rl_simtoreal.tasks.reach.reward import REWARD_MODES
 

@@ -7,15 +7,15 @@ from gymnasium import spaces
 import mujoco
 import numpy as np
 
-from realman_rl_simtoreal.envs.grasp.grasp_lift_env import GraspLiftEnv
-from realman_rl_simtoreal.paths import TABLETOP_PICK_SCENE
+from realman_rl_simtoreal.tasks.grasp.lift_env import GraspLiftEnv
+from realman_rl_simtoreal.common.paths import TABLETOP_PICK_SCENE
 from realman_rl_simtoreal.simulation.physics.model import load_model,initialize,require
-from realman_rl_simtoreal.control.kinematics import Kinematics,rotation_vector
+from realman_rl_simtoreal.robot.control.kinematics import Kinematics,rotation_vector
 from realman_rl_simtoreal.simulation.physics.joint_control import advance_synchronized_cycle
 from realman_rl_simtoreal.simulation.physics.grasp_contact import (
     ContactPolicy,ContactRecorder,PAD_PENETRATION,SUPPORT_PENETRATION,UNEXPECTED_PENETRATION)
 from realman_rl_simtoreal.simulation.devices.mujoco_gripper import Gripper
-from realman_rl_simtoreal.robot.gripper import SIGNS, MAX_WIDTH, width_to_angle
+from realman_rl_simtoreal.robot.model.gripper import SIGNS, MAX_WIDTH, width_to_angle
 from experiments.legacy.tabletop_joint_task import TABLETOP_PICK_CONFIG, REWARD, potential, shaped_reward
 
 

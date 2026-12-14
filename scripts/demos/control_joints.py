@@ -16,7 +16,7 @@ from realman_rl_simtoreal.apps.visualization.viewer import configure_backend, pa
 configure_backend()
 from realman_rl_simtoreal.simulation.physics.model import SCENE, load_model, initialize
 from realman_rl_simtoreal.simulation.physics.joint_control import require, validate_target
-from realman_rl_simtoreal.utils.demo_helpers import joint_result_lines, run_joint_demo
+from realman_rl_simtoreal.common.demo_helpers import joint_result_lines, run_joint_demo
 
 import mujoco
 import numpy as np

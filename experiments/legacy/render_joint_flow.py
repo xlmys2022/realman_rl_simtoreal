@@ -1,7 +1,7 @@
 """回放关节桌面 PPO，生成全景与夹爪近景 GIF、PNG 和评估记录。"""
 import os
 
-from realman_rl_simtoreal.utils.artifacts import file_sha256, write_json
+from realman_rl_simtoreal.common.artifacts import file_sha256, write_json
 
 
 def run(args):

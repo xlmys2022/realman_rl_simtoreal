@@ -4,7 +4,7 @@ import mujoco
 import numpy as np
 from gymnasium.utils.env_checker import check_env
 
-from realman_rl_simtoreal.envs.insertion.insertion_env import InsertionEnv
+from realman_rl_simtoreal.tasks.insertion.env import InsertionEnv
 from realman_rl_simtoreal.tasks.insertion.config import InsertionConfig
 
 

@@ -4,7 +4,7 @@
 import argparse
 import hashlib
 from pathlib import Path
-from realman_rl_simtoreal.paths import DEFAULT_URDF, ROBOT_ASSETS as ASSET_DIR, ROBOT_MODEL, UPSTREAM_URDF
+from realman_rl_simtoreal.common.paths import DEFAULT_URDF, ROBOT_ASSETS as ASSET_DIR, ROBOT_MODEL, UPSTREAM_URDF
 import struct
 import sys
 import xml.etree.ElementTree as ET

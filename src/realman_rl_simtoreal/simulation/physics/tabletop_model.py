@@ -3,12 +3,12 @@
 import mujoco
 import numpy as np
 
-from ...control.kinematics import rotation_vector
-from ...control.kinematics import ToolKinematics
-from ...paths import TABLETOP_CARTESIAN_SCENE as DEFAULT_SCENE, TABLETOP_CARTESIAN_REALMAN_SCENE
-from ...perception.calibration import DEFAULT_CALIBRATION, LEGACY_CALIBRATION, load_calibration
-from ...robot.observation_poses import REALMAN_TRANSFER_PROFILE
-from ...robot.realman_config import REALMAN_TABLETOP
+from ...robot.control.kinematics import rotation_vector
+from ...robot.control.kinematics import ToolKinematics
+from ...common.paths import TABLETOP_CARTESIAN_SCENE as DEFAULT_SCENE, TABLETOP_CARTESIAN_REALMAN_SCENE
+from ...robot.perception.calibration import DEFAULT_CALIBRATION, LEGACY_CALIBRATION, load_calibration
+from ...robot.model.observation_poses import REALMAN_TRANSFER_PROFILE
+from ...robot.model.realman_config import REALMAN_TABLETOP
 from ..devices.camera_geometry import OPTICAL_TO_MUJOCO, camera_rotation
 from .grasp_contact import ContactPolicy, PAD_PENETRATION, SUPPORT_PENETRATION, UNEXPECTED_PENETRATION
 from .model import load_model

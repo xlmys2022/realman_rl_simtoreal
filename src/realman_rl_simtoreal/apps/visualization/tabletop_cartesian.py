@@ -1,11 +1,11 @@
 """Actual MuJoCo replay: overview, top view, and the wrist camera."""
 from pathlib import Path
-from ...utils.artifacts import file_sha256, write_json
+from ...common.artifacts import file_sha256, write_json
 import numpy as np
 import mujoco
 from PIL import Image,ImageDraw,ImageFont
 from ...simulation.runtime.tabletop import TabletopRuntime as Runtime
-from ...tasks.grasp.tabletop_cartesian import CartesianTabletopConfig as Config
+from ...tasks.grasp.config import CartesianTabletopConfig as Config
 
 
 class Recorder:
@@ -69,8 +69,8 @@ def run(args):
                         desired_tcp_m=list(cfg.observation_tcp),camera_optical_frame_calibrated=report['camera_calibrated'])
             path=args.json
         else:
-            from ...rl.ppo_cartesian import load
-            from realman_rl_simtoreal.evaluation.tabletop_cartesian import evaluate_ppo as evaluate
+            from ...rl.algorithms.ppo_grasp import load
+            from realman_rl_simtoreal.evaluation.grasp import evaluate_ppo as evaluate
             model,config=load(args.model)
             result=evaluate(model,config,[args.seed],full=not args.saved_task,tick=tick,
                             observation_pose=getattr(args,'observation_pose',None),

@@ -4,9 +4,9 @@ from math import ceil
 
 import numpy as np
 
-from ..control.kinematics import ToolKinematics, rotation_matrix, rotation_vector
-from ..paths import TABLETOP_CARTESIAN_REALMAN_SCENE
-from ..robot.gripper import LINK_X, LINK_Z, MAX_WIDTH, SIGNS, width_to_angle
+from ..robot.control.kinematics import ToolKinematics, rotation_matrix, rotation_vector
+from ..common.paths import TABLETOP_CARTESIAN_REALMAN_SCENE
+from ..robot.model.gripper import LINK_X, LINK_Z, MAX_WIDTH, SIGNS, width_to_angle
 from ..simulation.physics.model import initialize, load_model
 from ..simulation.physics.tabletop_model import TabletopModel
 from .safety import MotionSafetyError

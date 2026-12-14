@@ -13,9 +13,9 @@ import mujoco
 import numpy as np
 from gymnasium.utils.env_checker import check_env
 
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
 from realman_rl_simtoreal.tasks.reach.config import task_environment,ENV_CONFIG
-from realman_rl_simtoreal.paths import PROJECT_ROOT
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
 
 
 def config(task='axis_pair_reach'):
@@ -73,7 +73,7 @@ class AxisEnvironmentTests(unittest.TestCase):
 
     def test_legacy_mode_trajectories_on_current_robot(self):
         fixture=json.loads((PROJECT_ROOT/'tests/fixtures/reach_env_legacy_contract.json').read_text())
-        from realman_rl_simtoreal.paths import ROBOT_MODEL
+        from realman_rl_simtoreal.common.paths import ROBOT_MODEL
         self.assertEqual(fixture['rollout_robot_model'], ROBOT_MODEL)
         for row in fixture['rollouts']:
             with ReachEnv(**row['config']) as env:
@@ -124,13 +124,13 @@ from pathlib import Path
 import mujoco,numpy as np
 class Block(importlib.abc.MetaPathFinder):
  def find_spec(self,name,*a):
-  if name.startswith(('realman_rl_simtoreal.imitation','realman_rl_simtoreal.rl.sac','realman_rl_simtoreal.vendor','Robotic_Arm')):raise AssertionError('No BC/SAC/vendor')
+  if name.startswith(('realman_rl_simtoreal.imitation','realman_rl_simtoreal.rl.sac','realman_rl_simtoreal.hardware.vendor','Robotic_Arm')):raise AssertionError('No BC/SAC/vendor')
 sys.meta_path.insert(0,Block())
-from realman_rl_simtoreal.paths import PROJECT_ROOT
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
 from realman_rl_simtoreal.evaluation import reach as evaluation, baselines
 def forbidden(*a,**k):raise AssertionError('No expert actions')
 evaluation.rule_action=baselines.rule_action=forbidden
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
 original=ReachEnv.step;physical=mujoco.mj_step;active={};count=0
 def mj_step(m,d):
  if id(d) in active:np.testing.assert_array_equal(d.qpos,active[id(d)])
@@ -157,7 +157,7 @@ assert s['completed_rollout_updates']==1 and s['actual_timesteps']==512
         cls.config=json.loads((cls.folder/'config.json').read_text());cls.summary=json.loads((cls.folder/'summary.json').read_text())
 
     def test_exact_one_rollout_actor_value_update_finite_and_scratch(self):
-        from realman_rl_simtoreal.rl.ppo import PPO_CONFIG
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import PPO_CONFIG
         s=self.summary
         self.assertEqual((s['actual_timesteps'],s['completed_rollout_updates'],s['epoch_updates'],s['optimizer_steps']),(512,1,10,80))
         self.assertTrue(s['actor_updated'] and s['critic_updated']);self.assertEqual(self.config['ppo'],PPO_CONFIG)
@@ -166,7 +166,7 @@ assert s['completed_rollout_updates']==1 and s['actual_timesteps']==512
             for key in b.files:self.assertTrue(np.isfinite(b[key]).all())
 
     def test_enumerated_targets_not_random_seed_repeats_and_per_goal_motion(self):
-        from realman_rl_simtoreal.rl.ppo import load_ppo, parameter_hashes
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import load_ppo, parameter_hashes
         from realman_rl_simtoreal.evaluation.reach import evaluate_ppo
         model,t,_=load_ppo(self.folder/'final/model.zip');before=parameter_hashes(model)
         result=evaluate_ppo(model,t,dict(config(),max_episode_steps=2),[123,123])

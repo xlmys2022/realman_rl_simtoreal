@@ -7,12 +7,12 @@ import unittest
 
 import numpy as np
 
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
 from realman_rl_simtoreal.evaluation import baselines, grasp_lift, metrics, reach
-from realman_rl_simtoreal.paths import PROJECT_ROOT
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
 from realman_rl_simtoreal.tasks.reach.observation import ReachTransform
 from realman_rl_simtoreal.tasks.grasp.lift import GRASP_LIFT_CONFIG
-from realman_rl_simtoreal.utils.metrics import MotionStats
+from realman_rl_simtoreal.common.metrics import MotionStats
 
 
 def episode():
@@ -200,6 +200,7 @@ import importlib.abc,sys
 class Block(importlib.abc.MetaPathFinder):
  def find_spec(self,name,*args):
   if name.split('.')[0] in ('torch','stable_baselines3') or name.startswith((
+    'realman_rl_simtoreal.rl.algorithms','realman_rl_simtoreal.rl.policies',
     'realman_rl_simtoreal.rl.ppo','realman_rl_simtoreal.rl.sac','realman_rl_simtoreal.imitation')):
    raise AssertionError('Learning dependency: '+name)
 sys.meta_path.insert(0,Block())

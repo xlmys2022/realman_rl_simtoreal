@@ -9,8 +9,8 @@ import sys
 from realman_rl_simtoreal.apps.cli.real_hardware import (
     add_arm_arguments, add_camera_arguments, camera_from_args, print_json, run_rgbd_view,
 )
-from realman_rl_simtoreal.perception.calibration import DEFAULT_CALIBRATION, load_calibration
-from realman_rl_simtoreal.perception.localization import RealCubeLocalizer
+from realman_rl_simtoreal.robot.perception.calibration import DEFAULT_CALIBRATION, load_calibration
+from realman_rl_simtoreal.robot.perception.localization import RealCubeLocalizer
 from realman_rl_simtoreal.hardware.realman import RealManArm
 
 

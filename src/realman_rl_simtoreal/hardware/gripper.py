@@ -4,7 +4,7 @@ from time import monotonic, sleep
 
 import numpy as np
 
-from ..robot.state import GripperState
+from ..robot.model.state import GripperState
 from . import HardwareError, HardwareTimeout
 from .realman import RealManArm
 from .safety import GripperLimits, GripperOpeningLimits, MotionSafetyError

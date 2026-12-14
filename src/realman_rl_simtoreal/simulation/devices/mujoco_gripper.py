@@ -3,7 +3,7 @@
 import mujoco
 import numpy as np
 
-from ...robot.gripper import LINK_X, LINK_Z, MAX_ANGLE, MAX_WIDTH, SIGNS, angle_to_width, width_to_angle
+from ...robot.model.gripper import LINK_X, LINK_Z, MAX_ANGLE, MAX_WIDTH, SIGNS, angle_to_width, width_to_angle
 from ..physics.model import JOINTS, require
 from ..physics.joint_control import ForceMonitor
 

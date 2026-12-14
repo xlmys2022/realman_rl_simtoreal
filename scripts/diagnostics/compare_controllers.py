@@ -14,9 +14,9 @@ from realman_rl_simtoreal.simulation.physics import model as model_api, joint_co
 from realman_rl_simtoreal.simulation.motion import traditional_ee_control as ee
 from realman_rl_simtoreal.simulation.physics.model import gravity_torque
 from realman_rl_simtoreal.simulation.physics.joint_control import ForceMonitor
-from realman_rl_simtoreal.control.kinematics import Kinematics, rotation_vector
-from realman_rl_simtoreal.utils.demo_helpers import run_joint_demo, joint_result_lines
-from realman_rl_simtoreal.paths import OUTPUTS
+from realman_rl_simtoreal.robot.control.kinematics import Kinematics, rotation_vector
+from realman_rl_simtoreal.common.demo_helpers import run_joint_demo, joint_result_lines
+from realman_rl_simtoreal.common.paths import OUTPUTS
 import mujoco
 import numpy as np
 

@@ -9,23 +9,23 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from realman_rl_simtoreal.perception.calibration import load_calibration
-from realman_rl_simtoreal.deployment.grasp_config import grasp_site, read_site
+from realman_rl_simtoreal.robot.perception.calibration import load_calibration
+from realman_rl_simtoreal.apps.deployment.grasp_config import grasp_site, read_site
 from dataclasses import replace
 
-from realman_rl_simtoreal.deployment.grasp_config import combined_ppo_site
+from realman_rl_simtoreal.apps.deployment.grasp_config import combined_ppo_site
 from realman_rl_simtoreal.hardware.cartesian_servo import PlanarWorkspace
-from realman_rl_simtoreal.deployment.ppo_preflight import (
+from realman_rl_simtoreal.apps.deployment.ppo_preflight import (
     assess_policy_waypoints, collect_ppo_preflight, validate_ppo_site,
 )
-from realman_rl_simtoreal.perception.localization import StationaryCube
+from realman_rl_simtoreal.robot.perception.localization import StationaryCube
 from realman_rl_simtoreal.hardware import HardwareError
-from realman_rl_simtoreal.robot.state import GripperState
+from realman_rl_simtoreal.robot.model.state import GripperState
 from realman_rl_simtoreal.hardware.gripper import RealManGripper
-from realman_rl_simtoreal.robot.realman_config import REALMAN_TABLETOP
-from realman_rl_simtoreal.paths import PROJECT_ROOT
-from realman_rl_simtoreal.robot.observation_poses import REALMAN_TRANSFER_OBSERVATION
-from realman_rl_simtoreal.tasks.grasp.tabletop_cartesian import CartesianTabletopConfig
+from realman_rl_simtoreal.robot.model.realman_config import REALMAN_TABLETOP
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
+from realman_rl_simtoreal.robot.model.observation_poses import REALMAN_TRANSFER_OBSERVATION
+from realman_rl_simtoreal.tasks.grasp.config import CartesianTabletopConfig
 
 
 class PPOPreflightTests(unittest.TestCase):
@@ -63,8 +63,8 @@ class PPOPreflightTests(unittest.TestCase):
 
     def collect(self):
         warm_up = Mock()
-        with (patch("realman_rl_simtoreal.deployment.ppo_preflight.RealCubeLocalizer", return_value=self.localizer),
-              patch("realman_rl_simtoreal.deployment.ppo_preflight.make_visual_tracker",
+        with (patch("realman_rl_simtoreal.apps.deployment.ppo_preflight.RealCubeLocalizer", return_value=self.localizer),
+              patch("realman_rl_simtoreal.apps.deployment.ppo_preflight.make_visual_tracker",
                     return_value=self.tracker) as tracker):
             report = collect_ppo_preflight(self.policy, self.site, self.calibration, self.arm,
                                            self.gripper, self.camera, warm_up=warm_up)

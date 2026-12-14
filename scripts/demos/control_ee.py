@@ -13,9 +13,9 @@ import time
 from realman_rl_simtoreal.apps.visualization.viewer import configure_backend, passive_viewer
 configure_backend()
 from realman_rl_simtoreal.simulation.physics import model as model_api, joint_control as control
-from realman_rl_simtoreal.control.kinematics import Kinematics, rotation_vector
+from realman_rl_simtoreal.robot.control.kinematics import Kinematics, rotation_vector
 from realman_rl_simtoreal.simulation.motion.traditional_ee_control import check_motion, execute_motion
-from realman_rl_simtoreal.utils.demo_helpers import joint_result_lines
+from realman_rl_simtoreal.common.demo_helpers import joint_result_lines
 import mujoco
 import numpy as np
 

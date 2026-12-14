@@ -14,10 +14,10 @@ from gymnasium.utils.env_checker import check_env
 import mujoco
 import numpy as np
 
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
-from realman_rl_simtoreal.paths import PROJECT_ROOT
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
 from realman_rl_simtoreal.simulation.physics import joint_control as control
-from realman_rl_simtoreal.control.kinematics import IKResult
+from realman_rl_simtoreal.robot.control.kinematics import IKResult
 
 
 class ReachEnvTests(unittest.TestCase):
@@ -368,14 +368,14 @@ class BlockSDK(importlib.abc.MetaPathFinder):
         if fullname=='Robotic_Arm' or fullname.startswith('Robotic_Arm.'):
             raise ModuleNotFoundError('SDK intentionally unavailable')
 sys.meta_path.insert(0,BlockSDK())
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
 with ReachEnv() as env:
     env.reset(seed=0)
     obs,r,t,tr,info=env.step([1,0,0])
     assert info['physics_steps']==25 and not t and not tr
     assert env.render() is None
 assert 'Robotic_Arm' not in sys.modules and 'mujoco.viewer' not in sys.modules
-assert not any(n.startswith('realman_rl_simtoreal.vendor') for n in sys.modules)
+assert not any(n.startswith('realman_rl_simtoreal.hardware.vendor') for n in sys.modules)
 '''
         import os
         process_env = {k: v for k, v in os.environ.items() if k not in ('DISPLAY', 'WAYLAND_DISPLAY')}

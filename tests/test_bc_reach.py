@@ -19,7 +19,7 @@ try:
     from realman_rl_simtoreal.evaluation.baselines import rule_action
     from realman_rl_simtoreal.tasks.reach.config import ENV_CONFIG
     from realman_rl_simtoreal.rl.common.env_factory import training_env
-    from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+    from realman_rl_simtoreal.tasks.reach.env import ReachEnv
     AVAILABLE=True
 except ImportError:
     AVAILABLE=False
@@ -198,7 +198,7 @@ class Block(importlib.abc.MetaPathFinder):
             raise AssertionError('Vendor SDK must not load')
 sys.meta_path.insert(0, Block())
 from runpy import run_path
-from realman_rl_simtoreal.paths import EXPERIMENTS
+from realman_rl_simtoreal.common.paths import EXPERIMENTS
 collect_demonstrations = run_path(str(EXPERIMENTS/'legacy/bc.py'))['collect_demonstrations']
 data, meta=collect_demonstrations([31000],[31001])
 assert len(data['action']) > 0

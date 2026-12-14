@@ -2,9 +2,9 @@
 import mujoco
 import numpy as np
 
-from ...control.kinematics import ToolKinematics
-from ...paths import INSERTION_SCENE
-from ...robot.gripper import SIGNS, width_to_angle, angle_to_width
+from ...robot.control.kinematics import ToolKinematics
+from ...common.paths import INSERTION_SCENE
+from ...robot.model.gripper import SIGNS, width_to_angle, angle_to_width
 from ..devices.mujoco_gripper import Gripper
 from ..physics.insertion_contact import InsertionContacts
 from ..physics.model import initialize, load_model, require

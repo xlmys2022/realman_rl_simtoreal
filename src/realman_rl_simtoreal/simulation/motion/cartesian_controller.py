@@ -1,7 +1,7 @@
 """将桌面抓取环境给出的 TCP 增量转为受工作空间、关节速率和碰撞约束的关节参考值。"""
 import numpy as np
-from ...control.cartesian import limit_tcp_request, project_tcp_reference
-from ...control.kinematics import rotation_matrix, rotation_vector
+from ...robot.control.cartesian import limit_tcp_request, project_tcp_reference
+from ...robot.control.kinematics import rotation_matrix, rotation_vector
 
 
 class CartesianController:

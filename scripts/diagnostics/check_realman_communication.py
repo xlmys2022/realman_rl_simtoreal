@@ -6,10 +6,10 @@ from pathlib import Path
 import sys
 
 from realman_rl_simtoreal.apps.cli.real_hardware import add_arm_arguments, print_json
-from realman_rl_simtoreal.monitoring.communication import collect_communication_telemetry
+from realman_rl_simtoreal.common.monitoring.communication import collect_communication_telemetry
 from realman_rl_simtoreal.hardware.gripper import RealManGripper
 from realman_rl_simtoreal.hardware.realman import RealManArm
-from realman_rl_simtoreal.utils.artifacts import write_json
+from realman_rl_simtoreal.common.artifacts import write_json
 
 
 def main(argv=None):

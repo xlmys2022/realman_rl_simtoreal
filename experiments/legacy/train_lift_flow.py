@@ -19,7 +19,7 @@ from realman_rl_simtoreal.rl.common.artifacts import (
     empty_directory, optimizer_steps, parameter_hashes, versions, write_json,
 )
 from realman_rl_simtoreal.tasks.grasp.lift import REWARD, environment_config
-from realman_rl_simtoreal.utils.artifacts import file_sha256
+from realman_rl_simtoreal.common.artifacts import file_sha256
 
 
 def train(args):
