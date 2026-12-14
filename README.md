@@ -29,6 +29,26 @@ python -I -m pip install -r requirements-vision.txt
 python -I -m pip install -r requirements-hardware.txt -r requirements-vendor.txt
 ```
 
+## 自由物块插入
+
+MuJoCo 从稳定夹持状态开始。传统控制器负责接近、入口对准和受阻退让，六维残差 PPO 叠加位姿修正。无需相机、硬件 SDK 或 Reach/Lift 权重。详见[插入任务、物理验证与独立评估](experiments/validation/INSERTION_VALIDATION.md)。
+
+```bash
+export MUJOCO_GL=egl OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
+python -I scripts/diagnostics/validate_insertion.py
+MODEL=outputs/insertion/residual_2027/final/model.zip
+python -I scripts/demos/render_insertion.py --model "$MODEL" --level 5 --seed 90060 --output /tmp/insertion.gif
+python -I scripts/evaluate/evaluate_ppo_insertion.py --model "$MODEL" --level 5 \
+  --seed-start 90000 --episodes 200 --workers 8 --json /tmp/insertion_eval.json
+```
+
+若本地没有检查点，或需重新训练，可在新目录运行以下命令。评估和回放时将 `MODEL` 改为新目录下的 `final/model.zip`。
+
+```bash
+python -I scripts/train/train_ppo_insertion.py --seed 2027 --timesteps 49152 \
+  --n-envs 8 --n-steps 128 --batch-size 128 --run-dir outputs/insertion/my_run
+```
+
 ## 仿真训练
 
 无界面渲染可设置 `MUJOCO_GL=egl`。Reach 和 Lift 分别保存模型。使用新的输出目录保留已有检查点。

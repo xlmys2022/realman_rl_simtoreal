@@ -3,6 +3,7 @@
 ## 主线入口
 
 - 训练和评估入口在 `scripts/train` 与 `scripts/evaluate`。桌面训练由 `apps/training/tabletop_cartesian.py` 管理，独立回放在 `evaluation/tabletop_cartesian.py`。
+- 插入任务使用 `tasks/insertion/` 定义几何与策略接口，`control/insertion.py` 合成动作，`envs/insertion/` 推进回合。运行命令见 [插入验证](../experiments/validation/INSERTION_VALIDATION.md)。
 - 现场命令从 `scripts/deploy/grasp_real_cube.py` 进入 `apps/real_grasp.py`，再经 `deployment/ppo_startup.py`、`ppo_preflight.py`、`ppo_grasp.py` 和 `policies.py` 完成准备、预检和策略交接。
 - `hardware/sdk.py` 持有唯一控制器句柄。`hardware/communication.py` 负责节拍与缺测恢复，`hardware/cartesian_servo.py` 负责有界下发和反馈确认。
 - `tasks/grasp/tabletop_policy_io.py` 和 `tasks/reach/observation.py` 定义策略数据契约。`monitoring/run_log.py` 写运行事件，`monitoring/communication.py` 提供只读诊断及统计。
@@ -60,6 +61,7 @@ realman_rl_simtoreal/
 │   │       └── SOURCE.md
 │   └── scenes/
 │       ├── grasp_contact.xml
+│       ├── insertion.xml
 │       ├── tabletop_cartesian.xml
 │       ├── tabletop_cartesian_realman.xml
 │       └── tabletop_pick.xml
@@ -138,6 +140,7 @@ realman_rl_simtoreal/
 │   │   ├── EVALUATION_REFACTOR_VALIDATION.md
 │   │   ├── GRASP_CONTACT_VALIDATION.md
 │   │   ├── GRIPPER_VALIDATION.md
+│   │   ├── INSERTION_VALIDATION.md
 │   │   ├── KINEMATICS_VALIDATION.md
 │   │   ├── PPO_GOAL_CONDITIONED_VALIDATION.md
 │   │   ├── PPO_RANDOM_REACH_VALIDATION.md
@@ -169,6 +172,7 @@ realman_rl_simtoreal/
 │   ├── calibration/
 │   ├── grasp/
 │   ├── imitation/
+│   ├── insertion/
 │   ├── reach/
 │   ├── README.md
 │   ├── simulation/
@@ -182,6 +186,7 @@ realman_rl_simtoreal/
 │   │   ├── demo_vision_grasp.py
 │   │   ├── detect_tabletop_cube.py
 │   │   ├── move_to_observation_pose.py
+│   │   ├── render_insertion.py
 │   │   ├── render_ppo_tabletop_cartesian.py
 │   │   ├── run_grasp_contact_cases.py
 │   │   ├── run_grasp_lift.py
@@ -201,10 +206,12 @@ realman_rl_simtoreal/
 │   │   ├── probe_reach_env.py
 │   │   ├── replay_real_ppo_shadow.py
 │   │   ├── smoke_reach_env.py
+│   │   ├── validate_insertion.py
 │   │   ├── validate_realman_tabletop.py
 │   │   └── validate_realman_transfer.py
 │   ├── evaluate/
 │   │   ├── analyze_reach_results.py
+│   │   ├── evaluate_ppo_insertion.py
 │   │   ├── evaluate_ppo_reach.py
 │   │   ├── evaluate_ppo_tabletop_cartesian.py
 │   │   └── evaluate_reach_baselines.py
@@ -212,6 +219,7 @@ realman_rl_simtoreal/
 │   │   ├── build_dynamics_model.py
 │   │   ├── build_grasp_scene.py
 │   │   ├── build_gripper_model.py
+│   │   ├── build_insertion_scene.py
 │   │   ├── build_tabletop_cartesian_scene.py
 │   │   ├── build_tabletop_scene.py
 │   │   └── inspect_model.py
@@ -219,6 +227,7 @@ realman_rl_simtoreal/
 │   │   ├── plot_ppo_training.py
 │   │   └── plot_tabletop_comparison.py
 │   └── train/
+│       ├── train_ppo_insertion.py
 │       ├── train_ppo_reach.py
 │       └── train_ppo_tabletop_cartesian.py
 ├── src/
@@ -231,10 +240,12 @@ realman_rl_simtoreal/
 │       │   │   └── tabletop_installation.py
 │       │   ├── training/
 │       │   │   ├── __init__.py
+│       │   │   ├── insertion.py
 │       │   │   ├── reach.py
 │       │   │   └── tabletop_cartesian.py
 │       │   ├── visualization/
 │       │   │   ├── __init__.py
+│       │   │   ├── insertion.py
 │       │   │   ├── real_rgbd.py
 │       │   │   ├── tabletop_cartesian.py
 │       │   │   ├── viewer.py
@@ -244,6 +255,7 @@ realman_rl_simtoreal/
 │       ├── control/
 │       │   ├── __init__.py
 │       │   ├── cartesian.py
+│       │   ├── insertion.py
 │       │   ├── joint_path.py
 │       │   └── kinematics.py
 │       ├── deployment/
@@ -260,6 +272,9 @@ realman_rl_simtoreal/
 │       │   │   ├── grasp_lift_env.py
 │       │   │   ├── tabletop_cartesian_env.py
 │       │   │   └── tabletop_cartesian_vision_env.py
+│       │   ├── insertion/
+│       │   │   ├── __init__.py
+│       │   │   └── insertion_env.py
 │       │   ├── reach/
 │       │   │   ├── __init__.py
 │       │   │   ├── reach_env.py
@@ -271,6 +286,7 @@ realman_rl_simtoreal/
 │       │   ├── __init__.py
 │       │   ├── baselines.py
 │       │   ├── grasp_lift.py
+│       │   ├── insertion.py
 │       │   ├── metrics.py
 │       │   ├── reach.py
 │       │   └── tabletop_cartesian.py
@@ -311,6 +327,7 @@ realman_rl_simtoreal/
 │       │   ├── cartesian_reach_policy.py
 │       │   ├── ppo.py
 │       │   ├── ppo_cartesian.py
+│       │   ├── ppo_insertion.py
 │       │   ├── ppo_tabletop.py
 │       │   └── vision_policy.py
 │       ├── robot/
@@ -335,11 +352,13 @@ realman_rl_simtoreal/
 │       │   │   ├── __init__.py
 │       │   │   ├── grasp_contact.py
 │       │   │   ├── grasp_metrics.py
+│       │   │   ├── insertion_contact.py
 │       │   │   ├── joint_control.py
 │       │   │   ├── model.py
 │       │   │   └── tabletop_model.py
 │       │   ├── runtime/
 │       │   │   ├── __init__.py
+│       │   │   ├── insertion.py
 │       │   │   ├── observation_startup.py
 │       │   │   └── tabletop.py
 │       │   └── __init__.py
@@ -350,6 +369,12 @@ realman_rl_simtoreal/
 │       │   │   ├── tabletop_cartesian.py
 │       │   │   ├── tabletop_cartesian_reward.py
 │       │   │   └── tabletop_policy_io.py
+│       │   ├── insertion/
+│       │   │   ├── __init__.py
+│       │   │   ├── config.py
+│       │   │   ├── geometry.py
+│       │   │   ├── policy_io.py
+│       │   │   └── reward.py
 │       │   ├── reach/
 │       │   │   ├── __init__.py
 │       │   │   ├── config.py
@@ -385,6 +410,8 @@ realman_rl_simtoreal/
 │   ├── test_gravity_compensation.py
 │   ├── test_gripper.py
 │   ├── test_ik_comparison.py
+│   ├── test_insertion_env.py
+│   ├── test_insertion_task.py
 │   ├── test_joint_control.py
 │   ├── test_kinematics.py
 │   ├── test_package.py
