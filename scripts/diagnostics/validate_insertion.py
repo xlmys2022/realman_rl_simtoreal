@@ -1,12 +1,14 @@
-"""验证三块实心 ABS 的质量惯量、自由度、预夹持及带载运动。"""
+"""验证名义 ABS 场景及分区底面的物理行为、极限预夹持与带载运动。"""
 import argparse
 from pathlib import Path
+from itertools import product
 import numpy as np
 import mujoco
 
 from realman_rl_simtoreal.tasks.insertion.env import InsertionEnv
 from realman_rl_simtoreal.simulation.physics.model import require
-from realman_rl_simtoreal.tasks.insertion.config import BLOCK, DENSITY, PEG
+from realman_rl_simtoreal.tasks.insertion.config import BLOCK, DENSITY, PEG, TIP_OFFSET, InsertionConfig
+from realman_rl_simtoreal.tasks.insertion.uncertainty import Conditions
 from realman_rl_simtoreal.tasks.insertion.geometry import boundary_margin, matrices
 from realman_rl_simtoreal.common.artifacts import write_json
 
@@ -59,11 +61,47 @@ def check():
     return dict(mass_g=mass, **results)
 
 
+def check_uncertainty():
+    env = InsertionEnv(level=0, config=InsertionConfig(uncertainty=4))
+    env.reset(seed=0)
+    robot = env.robot
+    weakest, slip, tip_error = np.inf, 0., np.zeros(3)
+    for signs in product((-1, 1), repeat=3):
+        grip = tuple(np.array(signs)*[.00045, .00075, np.deg2rad(.65)])
+        conditions = Conditions(masses=(.042, .094), floor_mu=(.20, .56),
+                                rail_delta=(.10, -.18), grip_x_z_pitch=grip)
+        robot.prepare(env.initial, conditions=conditions)
+        tcp, tool = robot.tcp_pose()
+        relative = tool.T @ (robot.data.qpos[12:15]-tcp)
+        bottom = robot.data.qpos[12:15] - robot.data.body('target_object').xmat.reshape(3, 3)[:, 2]*.035
+        tip_error = np.maximum(tip_error, abs(tool.T @ (bottom-tcp)-[0., 0., TIP_OFFSET]))
+        for _ in range(10):
+            robot.integrate(robot.home, robot.steps)
+            require(not robot.failure and robot.gripped.all(), 'Unstable offset grip')
+            weakest = min(weakest, robot.policy.grip(robot.model, robot.data).min())
+            tcp, tool = robot.tcp_pose()
+            slip = max(slip, np.linalg.norm(tool.T @ (robot.data.qpos[12:15]-tcp)-relative))
+    require(weakest > .1 and slip < .001, 'Offset grip slipped')
+    # 独立的自由滑动诊断，只给一次相同初速。材料朝向相反应导致相反方向的转动。
+    robot.prepare(env.initial, conditions=Conditions(rail_delta=(.23, -.23)))
+    robot.data.qvel[[18, 24]] = .07
+    robot.integrate(robot.home, robot.steps)
+    quat = robot.poses[-1, 1:, 3:]
+    yaw = np.rad2deg(2*np.arctan2(quat[:, 3], quat[:, 0]))
+    require(not robot.failure and yaw[0] > .05 and yaw[1] < -.05, 'Unexpected friction torque')
+    env.close()
+    return dict(grip_corners=8, min_pad_n=weakest, max_slip_mm=1000*slip,
+                max_abs_tip_error_mm=(1000*tip_error).tolist(), slide_yaw_deg=yaw.tolist())
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--json', type=Path)
+    parser.add_argument('--uncertainty', action='store_true', help='同时检查夹持极值与支承带')
     args = parser.parse_args()
     result = check()
+    if args.uncertainty:
+        result['uncertainty'] = check_uncertainty()
     if args.json:
         write_json(args.json, result)
     print(result)

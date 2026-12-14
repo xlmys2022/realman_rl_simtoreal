@@ -4,6 +4,8 @@
 
 2026-11-15 的输出整理保留所有原始实验文件。当前结果入口见 [outputs 导航](../../outputs/README.md)；历史输出地址与新地址的对应关系见 [输出目录说明](../notes/OUTPUTS_PRE_RESTRUCTURE.md)。旧目录链接已从 outputs 根目录移除，历史报告中的输出路径统一按迁移表查找。
 
+- [固定 S5 的分区摩擦插入](INSERTION_UNCERTAINTY_VALIDATION.md)
+- [三物块插入原版](INSERTION_VALIDATION.md)
 - [src 分层重构与回归验证](SRC_LAYOUT_REFACTOR_VALIDATION.md)。
 - [渐进式结构审计](STRUCTURE_AUDIT.md)：实际基线树、全部源码依赖、确认重复与语义差异、六阶段记录。
 - [六阶段结构重构验证](STRUCTURE_REFACTOR_VALIDATION.md)：共享产物、CLI / 回放、独立桌面评估、Runtime、视觉组合、原任务奖励迁移及模型 / 物理回归。

@@ -1,4 +1,6 @@
 """三个自由刚体的仿真执行器，任务判据与观测编码由上层负责。"""
+from copy import copy
+
 import mujoco
 import numpy as np
 
@@ -6,6 +8,7 @@ from ...robot.control.kinematics import ToolKinematics
 from ...common.paths import INSERTION_SCENE
 from ...robot.model.gripper import SIGNS, width_to_angle, angle_to_width
 from ..devices.mujoco_gripper import Gripper
+from ..physics.insertion_randomization import apply_dynamics, place_peg, rail_scene
 from ..physics.insertion_contact import InsertionContacts
 from ..physics.model import initialize, load_model, require
 
@@ -13,11 +16,15 @@ from ..physics.model import initialize, load_model, require
 class InsertionRuntime:
     def __init__(self, config, start, down):
         self.config = config
-        self.model, self.joint_ids, self.actuator_ids = load_model(INSERTION_SCENE, gravity_compensation=True)
+        scene = INSERTION_SCENE if config.uncertainty is None else rail_scene(INSERTION_SCENE)
+        self.model, self.joint_ids, self.actuator_ids = load_model(scene, gravity_compensation=True)
         model = self.model
-        self.kinematics = ToolKinematics(model, 'grasp_site')
+        # IK 和参考预检使用独立的名义模型，不能访问每回合的质量、摩擦或物体真值。
+        self.nominal = copy(model)
+        self.start = np.array(start)
+        self.kinematics = ToolKinematics(self.nominal, 'grasp_site')
         self.policy = InsertionContacts(model)
-        self._probe = mujoco.MjData(model)
+        self._probe = mujoco.MjData(self.nominal)
         self._prepared = False
         self.data = initialize(model)
         self.gripper = Gripper(model, self.data, contact_policy=self.policy)
@@ -40,9 +47,12 @@ class InsertionRuntime:
         self.home = ik.q
         self._cached = None
 
-    def prepare(self, sides, *, cache=False):
+    def prepare(self, sides, *, cache=False, conditions=None, tip_offset=.044):
         d, model = self.data, self.model
         self._prepared = False
+        if conditions is not None:
+            apply_dynamics(model, d, conditions)
+            cache = False  # 夹持变换变化时不可复用名义预夹持状态。
         mujoco.mj_resetDataKeyframe(model, d, model.key('home').id)
         if cache and self._cached is not None:
             d.qpos[:19], d.qvel[:18], d.ctrl[:] = self._cached
@@ -52,6 +62,8 @@ class InsertionRuntime:
             for name, sign in SIGNS.items():
                 d.joint(name).qpos[:] = sign * width_to_angle(.03998)
             d.ctrl[-1] = width_to_angle(self.width)
+            if conditions is not None:
+                place_peg(d, conditions.grip_x_z_pitch, self.start, tip_offset)
             mujoco.mj_forward(model, d)
             self.integrate(self.home, round(.35/self.dt))
             require(not self.failure, f'Pregrasp failed: {self.failure}')
@@ -80,11 +92,26 @@ class InsertionRuntime:
         site = self.kinematics.site_id
         return self.data.site_xpos[site].copy(), self.data.site_xmat[site].reshape(3, 3).copy()
 
+    def update_probe(self, sensors, nominal_center_offset):
+        """只把可观测位姿写入静态探针。指爪按测量开口和连杆几何重建。"""
+        probe = self._probe
+        self._center_offset = nominal_center_offset
+        angle = width_to_angle(sensors.width)
+        for name, sign in SIGNS.items():
+            probe.joint(name).qpos[:] = sign*angle
+        for i, name in enumerate(('left_free', 'right_free')):
+            pose = probe.joint(name).qpos
+            pose[:3] = sensors.centers[i]
+            mujoco.mju_mat2Quat(pose[3:], sensors.rotations[i].ravel())
+
     def reference_is_safe(self, target):
         probe = self._probe
-        probe.qpos[:] = self.data.qpos
         probe.qpos[:6] = target
-        mujoco.mj_forward(self.model, probe)
+        # 待检位姿的夹持块只用名义变换。真实接触只能在推进后终止回合。
+        pos, tool = self.kinematics.fk(target)
+        probe.qpos[12:15] = pos+tool[:, 2]*self._center_offset
+        mujoco.mju_mat2Quat(probe.qpos[15:19], (tool @ np.diag([1., -1., -1.])).ravel())
+        mujoco.mj_fwdPosition(self.nominal, probe)
         if (self.policy.types(probe) == 0).any():
             return False, 'robot_collision'
         return True, None

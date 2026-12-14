@@ -14,6 +14,8 @@ class InsertionContacts:
             model.geom(s).id for s in ('target_box', 'left_box', 'right_box', 'support_top')]
         self.kinds = np.zeros((model.ngeom, model.ngeom), dtype=np.uint8)
         for i in range(model.ngeom):
+            if model.geom(i).name.startswith(('left_rail_', 'right_rail_')):
+                self.kinds[i, table] = self.kinds[table, i] = 3
             for k, name in enumerate(('left_pad_', 'right_pad_'), 1):
                 if model.geom(i).name.startswith(name):
                     self.kinds[i, self.target] = self.kinds[self.target, i] = k

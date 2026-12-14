@@ -1,4 +1,4 @@
-"""用同一个 PPO 和优化器逐级扩大物块的位姿扰动。"""
+"""用同一个 PPO 和优化器逐级增加几何或接触不确定性。"""
 from collections import Counter
 from dataclasses import asdict
 from time import perf_counter
@@ -21,7 +21,10 @@ class Curriculum(BaseCallback):
         super().__init__()
         self.folder = folder
         self.config = config
-        self.level = 1
+        target = config['environment']['uncertainty']
+        self.contact = target is not None
+        self.limit = target if self.contact else len(LEVELS)-1
+        self.level = min(1, self.limit)
         self.outcomes = Counter()
         self.total = Counter()
         self.start = perf_counter()
@@ -30,7 +33,7 @@ class Curriculum(BaseCallback):
         for info, done in zip(self.locals['infos'], self.locals['dones']):
             if done:
                 self.outcomes[info['termination_reason']] += 1
-                if info['level'] == self.level:
+                if info.get('difficulty', info['level']) == self.level:
                     self.total[info['termination_reason']] += 1
         return True
 
@@ -41,10 +44,10 @@ class Curriculum(BaseCallback):
         self.record()
         if self.num_timesteps % self.config['checkpoint_interval'] == 0:
             save(self.model, self.folder/'checkpoints'/f'step_{self.num_timesteps:08d}', self.config)
-        if self.level < len(LEVELS)-1 and self.total.total() >= 28:
+        if self.level < self.limit and self.total.total() >= 28:
             if self.total['success'] / self.total.total() >= .8:
                 self.level += 1
-                self.training_env.env_method('set_level', self.level)
+                self.training_env.env_method('set_difficulty' if self.contact else 'set_level', self.level)
                 self.total.clear()
             elif self.total.total() >= 80:
                 self.total.clear()
@@ -54,6 +57,8 @@ class Curriculum(BaseCallback):
                      elapsed=round(perf_counter()-self.start, 2),
                      std=float(self.model.policy.log_std.detach().exp().mean()),
                      kl=float(self.logger.name_to_value.get('train/approx_kl', 0.)))
+        if self.contact:
+            stats.update(level=5, difficulty=self.level)
         append_json(self.folder/'progress.jsonl', stats)
         print(stats, flush=True)
         self.outcomes.clear()
@@ -62,13 +67,24 @@ class Curriculum(BaseCallback):
 def train(args):
     torch.set_num_threads(1)
     folder = empty_directory(args.run_dir)
-    vector = grasp_training_vector(lambda: InsertionEnv(cache=True), args.n_envs, args.seed)
+    settings = InsertionConfig(uncertainty=args.uncertainty)
+
+    def make_env():
+        if args.uncertainty is None:
+            return InsertionEnv(cache=True)
+        env = InsertionEnv(level=5, config=settings, focus_contact=True)
+        env.set_difficulty(min(1, args.uncertainty))
+        return env
+
+    vector = grasp_training_vector(make_env, args.n_envs, args.seed)
     try:
-        model = make_model(vector, args.seed, args.n_steps, args.batch_size)
-        config = dict(contract=contract(), seed=args.seed, n_envs=args.n_envs, steps=args.n_steps,
-                      batch_size=args.batch_size, timesteps=args.timesteps,
+        # 分区摩擦下随机抖动容易打断窄缝接触，降低初始探索方差，不限制残差满幅。
+        exploration = .11 if args.uncertainty is None else .075
+        model = make_model(vector, args.seed, args.n_steps, args.batch_size, exploration=exploration)
+        config = dict(contract=contract(args.uncertainty), seed=args.seed, n_envs=args.n_envs, steps=args.n_steps,
+                      batch_size=args.batch_size, timesteps=args.timesteps, exploration=exploration,
                       checkpoint_interval=args.n_envs*args.n_steps*4, levels=LEVELS,
-                      environment=asdict(InsertionConfig()),
+                      environment=asdict(settings), focus_contact=args.uncertainty is not None,
                       versions=dependency_versions(['torch', 'mujoco', 'numpy', 'stable-baselines3']))
         write_json(folder/'sources.json', cartesian_provenance(scene=INSERTION_SCENE))
         callback = Curriculum(folder, config)

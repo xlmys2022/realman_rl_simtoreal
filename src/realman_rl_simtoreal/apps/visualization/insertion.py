@@ -5,7 +5,7 @@ import mujoco
 from PIL import Image, ImageDraw, ImageFont
 
 from ...tasks.insertion.env import InsertionEnv
-from ...evaluation.insertion import rollout
+from ...evaluation.insertion import actual_gap, rollout
 from ...rl.algorithms.ppo_insertion import load
 from ...tasks.insertion.config import InsertionConfig
 from ...common.artifacts import write_json
@@ -20,8 +20,12 @@ def camera(lookat, distance, azimuth, elevation):
 
 
 def render(args):
-    model, saved = load(args.model)
-    env = InsertionEnv(level=args.level, config=InsertionConfig(**saved['environment']))
+    if args.model:
+        model, saved = load(args.model)
+        config = InsertionConfig(**saved['environment'])
+    else:
+        model, config = None, InsertionConfig(uncertainty=4)
+    env = InsertionEnv(level=args.level, config=config)
     close = camera([.35, 0., .801], .2, 78, -19)
     wide = camera([.185, 0., 1.04], 1.10, 125, -22)
     font = Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
@@ -42,11 +46,19 @@ def render(args):
                 renderer.update_scene(e.robot.data, camera=view)
                 frame.paste(Image.fromarray(renderer.render()), xy)
             draw = ImageDraw.Draw(frame)
-            draw.text((20, 16), 'RML63II-6FB    /    Residual PPO insertion', font=title, fill=white)
-            draw.text((932, 30), f'S{e.level}     SEED  {args.seed}      {e.steps*e.config.control_period:.2f} s',
+            mode = 'Residual PPO' if model else 'Contact guide'
+            level = f'S{e.level}' + (f'  D{e.difficulty}' if e.history else '')
+            draw.text((20, 16), f'RML63II-6FB    /    {mode}', font=title, fill=white)
+            draw.text((932, 30), f'{level}     SEED  {args.seed}      {e.steps*e.config.control_period:.2f} s',
                       anchor='rm', font=body, fill=muted)
             status = ('HOLD' if e.held else 'CONTACT' if info and info['pushed']
                       else 'INSERT' if e.sensors.tip[2] < .04 else 'ALIGN')
+            if e.history and not e.history.guide.opened:
+                guide = e.history.guide
+                if guide.retract:
+                    status = 'UNLOAD'
+                elif guide.push:
+                    status = 'PUSH RIGHT' if guide.direction > 0 else 'PUSH LEFT'
             if e.done:
                 status = info['termination_reason'].replace('_', ' ').upper()
             color = '#ff9d72' if e.done and not info['is_success'] else mint
@@ -58,10 +70,10 @@ def render(args):
                 draw.text((32, 92), f'Edge margin   {margin:+.3f} mm', anchor='lm',
                           font=small, fill='#ff9d72' if margin < 0 else white)
                 draw.rounded_rectangle((20, 118, 240, 178), radius=6, fill=background)
-                draw.text((32, 135), 'PPO residual', font=small, anchor='lm', fill=muted)
+                draw.text((32, 135), 'PPO residual' if model else 'Guide only', font=small, anchor='lm', fill=muted)
                 value = f'{info["residual_mm"]:.3f} mm   {info["residual_deg"]:.3f}°'
                 draw.text((32, 159), value, font=small, anchor='lm', fill=white)
-            rows = [('Projected gap', f'{1000*e.sensors.gap:.2f} mm'),
+            rows = [('Gap est. / true', f'{1000*e.sensors.gap:.2f} / {1000*actual_gap(e):.2f} mm'),
                     ('Insertion depth', f'{max(0., 1000*info["depth_m"]) if info else 0.:.2f} mm'),
                     ('Wrist load', f'{info["force_n"] if info else 0.:.2f} N'),
                     ('Stable hold', f'{e.held*e.robot.dt:.2f} s')]

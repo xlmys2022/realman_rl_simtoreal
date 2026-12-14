@@ -5,6 +5,8 @@ from pathlib import Path
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-dir', type=Path, required=True)
+    parser.add_argument('--uncertainty', type=int, choices=range(5),
+                        help='固定 S5，逐级增加至指定的不确定性等级。省略沿用原几何课程')
     parser.add_argument('--seed', type=int, default=2027)
     parser.add_argument('--n-envs', type=int, default=8)
     parser.add_argument('--n-steps', type=int, default=128)

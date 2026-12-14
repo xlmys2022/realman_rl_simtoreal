@@ -4,7 +4,9 @@ from pathlib import Path
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model', type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--model', type=Path)
+    mode.add_argument('--base', action='store_true', help='仅回放 D4 的传统规控')
     parser.add_argument('--level', type=int, choices=range(6), default=5)
     parser.add_argument('--seed', type=int, default=90000)
     parser.add_argument('--output', type=Path, required=True)

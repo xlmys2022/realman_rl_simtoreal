@@ -20,10 +20,12 @@ def load_model(path=SCENE, *, gravity_compensation=False):
     启用重力补偿时在编译前配置机械臂及刚性负载。场景缺少规定的关节、执行器、
     固定基座或力矩限制时抛出 ValueError。
     """
-    path = str(Path(path).expanduser().resolve())
+    # 插入场景可传入已配置接触对的独立场景规格。
+    if not isinstance(path, mujoco.MjSpec):
+        path = str(Path(path).expanduser().resolve())
     if gravity_compensation:
         # 补偿参与编译出的执行器力矩约束，须在编译前设置关节与刚体标志。
-        spec = mujoco.MjSpec.from_file(path)
+        spec = path if isinstance(path, mujoco.MjSpec) else mujoco.MjSpec.from_file(path)
         def on_arm(body):
             while body is not None:
                 if body.name == "link_1":
@@ -39,7 +41,7 @@ def load_model(path=SCENE, *, gravity_compensation=False):
                 joint.actgravcomp = True
         model = spec.compile()
     else:
-        model = mujoco.MjModel.from_xml_path(path)
+        model = path.compile() if isinstance(path, mujoco.MjSpec) else mujoco.MjModel.from_xml_path(path)
     require(model.nq >= 6 and model.nv >= 6 and model.nu >= 6 and model.njnt >= 6,
             "Expected six named arm hinges and their actuators")
     joint_ids = np.array([model.joint(name).id for name in JOINTS])
