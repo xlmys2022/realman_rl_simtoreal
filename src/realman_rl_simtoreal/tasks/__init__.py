@@ -1,1 +1,1 @@
-"""Algorithm-independent task configuration."""
+"""按任务组织配置、奖励、策略接口和 Gymnasium 环境。"""

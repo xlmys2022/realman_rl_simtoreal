@@ -7,16 +7,16 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from realman_rl_simtoreal.evaluation.tabletop_cartesian import rollout, summarize_metrics
-from realman_rl_simtoreal.envs.factory import make_tabletop_cartesian_env
-from realman_rl_simtoreal.robot.realman_config import REALMAN_TABLETOP
-from realman_rl_simtoreal.robot.gripper import MAX_WIDTH, SIGNS, width_to_angle
+from realman_rl_simtoreal.evaluation.grasp import rollout, summarize_metrics
+from realman_rl_simtoreal.tasks.factory import make_tabletop_cartesian_env
+from realman_rl_simtoreal.robot.model.realman_config import REALMAN_TABLETOP
+from realman_rl_simtoreal.robot.model.gripper import MAX_WIDTH, SIGNS, width_to_angle
 from realman_rl_simtoreal.simulation.runtime.tabletop import TabletopRuntime
 from realman_rl_simtoreal.simulation.motion.staged_grasp_controller import GraspLiftController
-from realman_rl_simtoreal.robot.observation_poses import observation_preset
-from realman_rl_simtoreal.tasks.grasp.tabletop_cartesian import CartesianTabletopConfig
-from realman_rl_simtoreal.utils.artifacts import write_json
-from realman_rl_simtoreal.robot.geometry import euler_matrix, transform
+from realman_rl_simtoreal.robot.model.observation_poses import observation_preset
+from realman_rl_simtoreal.tasks.grasp.config import CartesianTabletopConfig
+from realman_rl_simtoreal.common.artifacts import write_json
+from realman_rl_simtoreal.robot.model.geometry import euler_matrix, transform
 
 
 class TabletopRule:

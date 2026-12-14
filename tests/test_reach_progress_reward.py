@@ -14,8 +14,8 @@ from unittest.mock import patch
 import gymnasium as gym
 import numpy as np
 
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
-from realman_rl_simtoreal.paths import PROJECT_ROOT
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
 from realman_rl_simtoreal.tasks.reach.config import ENV_CONFIG, task_environment
 from realman_rl_simtoreal.tasks.reach.reward import REACH_PROGRESS_V1_DEFAULTS, REWARD_COMPONENT_KEYS, progress_parameters
 
@@ -251,11 +251,11 @@ from pathlib import Path
 import mujoco,numpy as np
 class Block(importlib.abc.MetaPathFinder):
  def find_spec(self,name,*args):
-  if name.startswith(('realman_rl_simtoreal.imitation','realman_rl_simtoreal.rl.sac','realman_rl_simtoreal.vendor','Robotic_Arm')):
+  if name.startswith(('realman_rl_simtoreal.imitation','realman_rl_simtoreal.rl.sac','realman_rl_simtoreal.hardware.vendor','Robotic_Arm')):
    raise AssertionError('No BC/SAC/SDK in PPO reward smoke')
 sys.meta_path.insert(0,Block())
-from realman_rl_simtoreal.paths import PROJECT_ROOT
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
 from realman_rl_simtoreal.evaluation import baselines, reach as evaluation
 def forbidden(*a,**kw):raise AssertionError('No expert actions')
 baselines.rule_action=evaluation.rule_action=forbidden
@@ -284,7 +284,7 @@ assert s['status']=='completed',s['error']
         cls.config=json.loads((cls.folder/'config.json').read_text());cls.summary=json.loads((cls.folder/'summary.json').read_text())
 
     def test_complete_rollout_real_updates_finite_losses_and_12_inputs(self):
-        from realman_rl_simtoreal.rl.ppo import PPO_CONFIG,load_ppo
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import PPO_CONFIG,load_ppo
         self.assertEqual(self.config['ppo'],PPO_CONFIG)
         self.assertEqual([self.summary[k] for k in ('actual_timesteps','completed_rollout_updates','epoch_updates','optimizer_steps')],[512,1,10,80])
         self.assertTrue(self.summary['actor_updated'] and self.summary['critic_updated'])
@@ -298,7 +298,7 @@ assert s['status']=='completed',s['error']
         self.assertTrue(evidence['no_experts'] and evidence['no_live_qpos_writes'])
 
     def test_component_logs_sum_and_checkpoint_reload(self):
-        from realman_rl_simtoreal.rl.ppo import load_ppo
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import load_ppo
         a,t,c=load_ppo(self.folder/'final/model.zip');b,_,_=load_ppo(self.folder/'checkpoints/step_000512/model.zip')
         with ReachEnv(**c['environment']) as e:
             o,_=e.reset(seed=1);np.testing.assert_array_equal(a.predict(t.encode(o),deterministic=True)[0],b.predict(t.encode(o),deterministic=True)[0])

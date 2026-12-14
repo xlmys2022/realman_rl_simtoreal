@@ -34,6 +34,9 @@ def _load_observer(ip, port):
     if spec:
         try:
             module, name = spec.split(":", 1)
+            # 兼容现场启动脚本中已设置的观察器路径，仍按需加载插件。
+            if module == "realman_rl_simtoreal.monitoring.communication_monitor":
+                module = "realman_rl_simtoreal.common.monitoring.communication_monitor"
             return getattr(import_module(module), name)(ip, port)
         except Exception:
             return None

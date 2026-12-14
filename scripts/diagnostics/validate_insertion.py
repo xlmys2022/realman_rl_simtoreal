@@ -4,11 +4,11 @@ from pathlib import Path
 import numpy as np
 import mujoco
 
-from realman_rl_simtoreal.envs.insertion.insertion_env import InsertionEnv
+from realman_rl_simtoreal.tasks.insertion.env import InsertionEnv
 from realman_rl_simtoreal.simulation.physics.model import require
 from realman_rl_simtoreal.tasks.insertion.config import BLOCK, DENSITY, PEG
 from realman_rl_simtoreal.tasks.insertion.geometry import boundary_margin, matrices
-from realman_rl_simtoreal.utils.artifacts import write_json
+from realman_rl_simtoreal.common.artifacts import write_json
 
 
 def check():

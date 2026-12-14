@@ -8,7 +8,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 from realman_rl_simtoreal.rl.common.inference import deterministic_action, load_cpu_ppo
 
-from realman_rl_simtoreal.envs.grasp.grasp_lift_env import GraspLiftEnv, PPOGraspEnv, ENCODING, encode
+from realman_rl_simtoreal.tasks.grasp.lift_env import GraspLiftEnv, PPOGraspEnv, ENCODING, encode
 from realman_rl_simtoreal.tasks.grasp.lift import GRASP_LIFT_CONFIG, CURRICULUM, REWARD, environment_config, aperture_score, goal_alignment, potential, shaped_reward
 from realman_rl_simtoreal.evaluation.grasp_lift import evaluate, experiment_metadata
 from realman_rl_simtoreal.rl.common.env_factory import grasp_training_vector

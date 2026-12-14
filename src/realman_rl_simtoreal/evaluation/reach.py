@@ -3,18 +3,18 @@ from collections import Counter
 from time import perf_counter
 import numpy as np
 
-from ..envs.factory import make_reach_env
+from ..tasks.factory import make_reach_env
 from ..tasks.reach.config import ENV_CONFIG
 from ..tasks.reach.reward import REWARD_COMPONENT_KEYS
 from ..tasks.reach.observation import ReachTransform, require_legacy, validate_model_observation
-from ..monitoring.rollout import ActionClipStats
+from ..common.monitoring.rollout import ActionClipStats
 from ..rl.common.artifacts import optimizer_steps, parameter_hashes
 from ..rl.common.inference import deterministic_action
-from ..utils.metrics import MotionStats
+from ..common.metrics import MotionStats
 from .baselines import rule_action
 from .metrics import summarize_episodes, summarize_bc_episodes
-from ..envs.reach.reach_env import ReachEnv
-from ..utils.metrics import cosine
+from ..tasks.reach.env import ReachEnv
+from ..common.metrics import cosine
 
 
 def evaluate(name, seeds, *, model=None, transform=None, config=None, action_seed=2026, gamma=.99,

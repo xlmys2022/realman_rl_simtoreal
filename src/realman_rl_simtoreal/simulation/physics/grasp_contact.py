@@ -5,7 +5,7 @@
 import mujoco
 import numpy as np
 
-from ...paths import GRASP_CONTACT_SCENE as SCENE
+from ...common.paths import GRASP_CONTACT_SCENE as SCENE
 from .model import load_model, initialize, require
 from ..devices.mujoco_gripper import Gripper
 

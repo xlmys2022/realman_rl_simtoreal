@@ -2,8 +2,8 @@
 import unittest
 import numpy as np
 
-from realman_rl_simtoreal.control.insertion import combine, guidance
-from realman_rl_simtoreal.control.kinematics import rotation_matrix
+from realman_rl_simtoreal.robot.control.insertion import combine, guidance
+from realman_rl_simtoreal.robot.control.kinematics import rotation_matrix
 from realman_rl_simtoreal.tasks.insertion.config import CENTER, TABLE
 from realman_rl_simtoreal.tasks.insertion.geometry import (
     LEVELS, boundary_margin, matrices, physical_status, sample_sides,

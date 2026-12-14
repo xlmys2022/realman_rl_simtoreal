@@ -7,9 +7,9 @@ import mujoco
 import numpy as np
 from gymnasium.utils.env_checker import check_env
 
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
 from realman_rl_simtoreal.tasks.reach.config import TASKS, task_environment
-from realman_rl_simtoreal.utils.metrics import MotionStats
+from realman_rl_simtoreal.common.metrics import MotionStats
 
 
 class PureTaskRewardTests(unittest.TestCase):
@@ -168,7 +168,7 @@ AVAILABLE=importlib.util.find_spec('stable_baselines3') is not None
 class ProcessedReachObservationTests(unittest.TestCase):
     def test_sb3_processed_goal_reward_contract(self):
         from stable_baselines3.common.env_checker import check_env as sb3_check
-        from realman_rl_simtoreal.envs.reach.wrappers import ScaledReachObservation
+        from realman_rl_simtoreal.tasks.reach.wrappers import ScaledReachObservation
         with ScaledReachObservation(ReachEnv(reward_mode='reach_shaped_v1')) as env:
             sb3_check(env,warn=True)
 

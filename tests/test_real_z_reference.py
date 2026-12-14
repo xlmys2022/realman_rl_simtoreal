@@ -10,13 +10,13 @@ from unittest.mock import MagicMock, Mock, patch
 import cv2
 import numpy as np
 
-from realman_rl_simtoreal.perception.calibration import DEFAULT_CALIBRATION, load_calibration
-from realman_rl_simtoreal.perception.hand_eye_audit import closure_metrics, resized_intrinsics
-from realman_rl_simtoreal.perception.z_reference import BoardReference, fit_base_leveling, measure_board
-from realman_rl_simtoreal.robot.state import ArmState, GripperState
-from realman_rl_simtoreal.paths import PROJECT_ROOT
-from realman_rl_simtoreal.perception.rgbd import RgbdFrame
-from realman_rl_simtoreal.robot.geometry import euler_matrix, inverse, transform
+from realman_rl_simtoreal.robot.perception.calibration import DEFAULT_CALIBRATION, load_calibration
+from realman_rl_simtoreal.robot.perception.hand_eye_audit import closure_metrics, resized_intrinsics
+from realman_rl_simtoreal.robot.perception.z_reference import BoardReference, fit_base_leveling, measure_board
+from realman_rl_simtoreal.robot.model.state import ArmState, GripperState
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
+from realman_rl_simtoreal.robot.perception.rgbd import RgbdFrame
+from realman_rl_simtoreal.robot.model.geometry import euler_matrix, inverse, transform
 
 
 def render_board(board, intrinsics, z_color_m):

@@ -9,18 +9,18 @@ import sys
 import numpy as np
 
 from realman_rl_simtoreal.apps.cli.real_hardware import print_json
-from realman_rl_simtoreal.perception.calibration import CalibrationError
+from realman_rl_simtoreal.robot.perception.calibration import CalibrationError
 from realman_rl_simtoreal.hardware.gripper_calibration import load_gripper_calibration
-from realman_rl_simtoreal.deployment.policies import DEFAULT_PPO_CHECKPOINT, RealPPOShadow
-from realman_rl_simtoreal.perception.rgbd_recording import load_recording
-from realman_rl_simtoreal.robot.realman_config import REALMAN_TABLETOP
-from realman_rl_simtoreal.perception.rgbd import RgbdFrame
-from realman_rl_simtoreal.robot.state import CartesianFeedback
-from realman_rl_simtoreal.tasks.grasp.tabletop_policy_io import (
+from realman_rl_simtoreal.apps.deployment.policies import DEFAULT_PPO_CHECKPOINT, RealPPOShadow
+from realman_rl_simtoreal.robot.perception.rgbd_recording import load_recording
+from realman_rl_simtoreal.robot.model.realman_config import REALMAN_TABLETOP
+from realman_rl_simtoreal.robot.perception.rgbd import RgbdFrame
+from realman_rl_simtoreal.robot.model.state import CartesianFeedback
+from realman_rl_simtoreal.tasks.grasp.policy_io import (
     JAW_WIDTH_SCALE_M, make_visual_tracker,
 )
-from realman_rl_simtoreal.utils.artifacts import write_json
-from realman_rl_simtoreal.robot.geometry import euler_matrix
+from realman_rl_simtoreal.common.artifacts import write_json
+from realman_rl_simtoreal.robot.model.geometry import euler_matrix
 
 
 def _frame_matches(frame, name, pose):

@@ -12,13 +12,13 @@ from time import perf_counter
 from realman_rl_simtoreal.apps.visualization.viewer import configure_backend
 configure_backend()
 from realman_rl_simtoreal.simulation.physics import model as model_api
-from realman_rl_simtoreal.paths import OUTPUTS
-from realman_rl_simtoreal.robot.realman_config import REALMAN_HARDWARE
-from realman_rl_simtoreal.utils.demo_helpers import sample_poses
-from realman_rl_simtoreal.robot.geometry import transform, inverse
-from realman_rl_simtoreal.control.kinematics import Kinematics, rotation_vector
-from realman_rl_simtoreal.vendor.realman_fk import MODELS, SDKUnavailable
-from realman_rl_simtoreal.vendor.realman_ik import (
+from realman_rl_simtoreal.common.paths import OUTPUTS
+from realman_rl_simtoreal.robot.model.realman_config import REALMAN_HARDWARE
+from realman_rl_simtoreal.common.demo_helpers import sample_poses
+from realman_rl_simtoreal.robot.model.geometry import transform, inverse
+from realman_rl_simtoreal.robot.control.kinematics import Kinematics, rotation_vector
+from realman_rl_simtoreal.hardware.vendor.realman_fk import MODELS, SDKUnavailable
+from realman_rl_simtoreal.hardware.vendor.realman_ik import (
     RealManIK,
     periodic_equivalent,
     POSITION_TOLERANCE_M,

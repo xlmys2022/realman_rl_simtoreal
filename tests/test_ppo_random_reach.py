@@ -14,8 +14,8 @@ from unittest.mock import patch
 import mujoco
 import numpy as np
 
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
-from realman_rl_simtoreal.paths import PROJECT_ROOT
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
 from realman_rl_simtoreal.tasks.reach.config import ENV_CONFIG,task_environment
 from realman_rl_simtoreal.simulation.physics.joint_control import validate_target
 from realman_rl_simtoreal.simulation.motion.traditional_ee_control import check_motion
@@ -218,14 +218,14 @@ from pathlib import Path
 import mujoco,numpy as np
 class Block(importlib.abc.MetaPathFinder):
  def find_spec(self,name,*args):
-  if name.startswith(('realman_rl_simtoreal.imitation','realman_rl_simtoreal.rl.sac','realman_rl_simtoreal.vendor','Robotic_Arm')):
+  if name.startswith(('realman_rl_simtoreal.imitation','realman_rl_simtoreal.rl.sac','realman_rl_simtoreal.hardware.vendor','Robotic_Arm')):
    raise AssertionError('No BC/SAC/vendor in random PPO: '+name)
 sys.meta_path.insert(0,Block())
-from realman_rl_simtoreal.paths import PROJECT_ROOT
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
 from realman_rl_simtoreal.evaluation import reach as evaluation, baselines
 def forbidden(*a,**k):raise AssertionError('No expert actions')
 evaluation.rule_action=baselines.rule_action=forbidden
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
 physical=mujoco.mj_step;original=ReachEnv.step;active={};steps=0
 def mj_step(m,d):
  if id(d) in active:np.testing.assert_array_equal(d.qpos,active[id(d)])
@@ -287,7 +287,7 @@ assert s['actual_timesteps']==512 and s['completed_rollout_updates']==1
         self.assertTrue(result['overall']['actions']['actual_trajectory_complete'])
 
     def test_twenty_target_api_and_frozen_loaded_policy(self):
-        from realman_rl_simtoreal.rl.ppo import load_ppo, parameter_hashes
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import load_ppo, parameter_hashes
         from realman_rl_simtoreal.evaluation.reach import evaluate_ppo
         model,transform,config=load_ppo(self.folder/'final/model.zip');before=parameter_hashes(model)
         # Interface test only; H=1 is explicitly NOT the production evaluation.

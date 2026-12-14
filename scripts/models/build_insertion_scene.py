@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 import mujoco
 import numpy as np
 
-from realman_rl_simtoreal.paths import INSERTION_SCENE, TABLETOP_CARTESIAN_REALMAN_SCENE
+from realman_rl_simtoreal.common.paths import INSERTION_SCENE, TABLETOP_CARTESIAN_REALMAN_SCENE
 from realman_rl_simtoreal.tasks.insertion.config import (
     AREA_HALF, BLOCK, CENTER, DENSITY, PEG, SPACING, START_HEIGHT, TABLE,
 )

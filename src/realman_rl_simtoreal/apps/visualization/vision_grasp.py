@@ -7,7 +7,7 @@ import sys
 from threading import Event
 import time
 
-from ...paths import PROJECT_ROOT
+from ...common.paths import PROJECT_ROOT
 from .viewer import configure_backend, passive_viewer
 
 
@@ -216,8 +216,8 @@ def run(args):
         import cv2
         import glfw
         import mujoco
-        from ...rl.ppo_cartesian import load
-        from realman_rl_simtoreal.evaluation.tabletop_cartesian import evaluate_ppo as evaluate
+        from ...rl.algorithms.ppo_grasp import load
+        from realman_rl_simtoreal.evaluation.grasp import evaluate_ppo as evaluate
     except ImportError as exc:
         print(f"[FAIL] {exc}. Check the RL and vision dependencies in realman_rl.", file=sys.stderr)
         return 1

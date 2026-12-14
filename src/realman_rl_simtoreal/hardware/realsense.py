@@ -7,7 +7,7 @@ from time import monotonic, time
 
 import numpy as np
 
-from ..perception.rgbd import RgbdFrame
+from ..robot.perception.rgbd import RgbdFrame
 from . import HardwareError, HardwareTimeout
 
 

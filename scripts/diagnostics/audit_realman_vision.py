@@ -10,19 +10,19 @@ from pathlib import Path
 
 import numpy as np
 
-from realman_rl_simtoreal.perception.calibration import DEFAULT_CALIBRATION, load_calibration
-from realman_rl_simtoreal.perception.rgbd_recording import load_recording
-from realman_rl_simtoreal.perception.localization import RealCubeLocalizer
-from realman_rl_simtoreal.perception.z_reference import (
+from realman_rl_simtoreal.robot.perception.calibration import DEFAULT_CALIBRATION, load_calibration
+from realman_rl_simtoreal.robot.perception.rgbd_recording import load_recording
+from realman_rl_simtoreal.robot.perception.localization import RealCubeLocalizer
+from realman_rl_simtoreal.robot.perception.z_reference import (
     BoardReference, board_corners, board_pose, fit_base_leveling, measure_board, upward_normal,
 )
 from realman_rl_simtoreal.hardware.gripper import RealManGripper
 from realman_rl_simtoreal.hardware.realman import RealManArm
-from realman_rl_simtoreal.robot.realman_config import REALMAN_TABLETOP
+from realman_rl_simtoreal.robot.model.realman_config import REALMAN_TABLETOP
 from realman_rl_simtoreal.hardware.realsense import RealSenseCamera
-from realman_rl_simtoreal.perception.rgbd import OrangeCubeDetector, RgbdFrame, UprightCubeDetector, backproject
-from realman_rl_simtoreal.utils.artifacts import write_json
-from realman_rl_simtoreal.robot.geometry import euler_matrix, inverse, transform
+from realman_rl_simtoreal.robot.perception.rgbd import OrangeCubeDetector, RgbdFrame, UprightCubeDetector, backproject
+from realman_rl_simtoreal.common.artifacts import write_json
+from realman_rl_simtoreal.robot.model.geometry import euler_matrix, inverse, transform
 
 
 def capture(args, calibration):
@@ -299,7 +299,7 @@ def compare_hand_eye(args, calibration):
     """报告原数据残差以及独立棋盘 RGB-D 检查，候选矩阵只存在于诊断报告中。"""
     import cv2
 
-    from realman_rl_simtoreal.perception.hand_eye_audit import audit_hand_eye, read_calibration_views
+    from realman_rl_simtoreal.robot.perception.hand_eye_audit import audit_hand_eye, read_calibration_views
 
     if calibration.camera_parent != "tcp":
         raise ValueError("Grip_plus 原始标定位姿需要以 TCP 为父系的部署文件")

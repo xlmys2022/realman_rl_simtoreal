@@ -5,8 +5,8 @@ import copy
 import mujoco
 import numpy as np
 
-from ...robot.gripper import MAX_WIDTH, SIGNS, width_to_angle
-from ...robot.observation_poses import REALMAN_TRANSFER_PROFILE
+from ...robot.model.gripper import MAX_WIDTH, SIGNS, width_to_angle
+from ...robot.model.observation_poses import REALMAN_TRANSFER_PROFILE
 from ..devices.mujoco_gripper import Gripper
 from ..physics.grasp_contact import ContactRecorder
 from ..physics.grasp_metrics import grasp_forces

@@ -5,7 +5,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from ...paths import DEFAULT_SCENE as SCENE
+from ...common.paths import DEFAULT_SCENE as SCENE
 
 JOINTS = tuple(f"joint_{i}" for i in range(1, 7))
 

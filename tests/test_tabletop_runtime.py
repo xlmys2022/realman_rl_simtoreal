@@ -2,8 +2,8 @@
 import unittest
 import numpy as np
 from realman_rl_simtoreal.simulation.runtime.tabletop import TabletopRuntime
-from realman_rl_simtoreal.robot.gripper import LINK_X, LINK_Z, angle_to_width
-from realman_rl_simtoreal.tasks.grasp.tabletop_cartesian import CartesianTabletopConfig as Config
+from realman_rl_simtoreal.robot.model.gripper import LINK_X, LINK_Z, angle_to_width
+from realman_rl_simtoreal.tasks.grasp.config import CartesianTabletopConfig as Config
 
 
 class RuntimeStateTests(unittest.TestCase):

@@ -4,9 +4,9 @@ import hashlib
 import xml.etree.ElementTree as ET
 import mujoco
 import numpy as np
-from realman_rl_simtoreal.paths import ROBOT_MODEL, TABLETOP_PICK_SCENE, TABLETOP_CARTESIAN_SCENE as DEFAULT_SCENE
-from realman_rl_simtoreal.paths import TABLETOP_CARTESIAN_REALMAN_SCENE
-from realman_rl_simtoreal.robot.realman_config import REALMAN_TABLETOP
+from realman_rl_simtoreal.common.paths import ROBOT_MODEL, TABLETOP_PICK_SCENE, TABLETOP_CARTESIAN_SCENE as DEFAULT_SCENE
+from realman_rl_simtoreal.common.paths import TABLETOP_CARTESIAN_REALMAN_SCENE
+from realman_rl_simtoreal.robot.model.realman_config import REALMAN_TABLETOP
 from realman_rl_simtoreal.simulation.devices.camera_geometry import camera_rotation
 
 

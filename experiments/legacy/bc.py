@@ -14,10 +14,10 @@ import numpy as np
 import torch
 from torch import nn
 
-from realman_rl_simtoreal.utils.artifacts import file_sha256
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
+from realman_rl_simtoreal.common.artifacts import file_sha256
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
 from realman_rl_simtoreal.evaluation.reach import evaluate_bc
-from realman_rl_simtoreal.utils.metrics import cosine
+from realman_rl_simtoreal.common.metrics import cosine
 from realman_rl_simtoreal.evaluation.baselines import rule_action
 from realman_rl_simtoreal.tasks.reach.observation import FEATURE_KEYS, features, ReachTransform, require_legacy
 from realman_rl_simtoreal.rl.common.artifacts import empty_directory, write_json, versions

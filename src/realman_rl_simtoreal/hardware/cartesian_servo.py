@@ -5,8 +5,8 @@ from time import monotonic, sleep
 
 import numpy as np
 
-from ..robot.gripper import MAX_WIDTH
-from ..robot.state import CartesianFeedback
+from ..robot.model.gripper import MAX_WIDTH
+from ..robot.model.state import CartesianFeedback
 from . import HardwareTimeout
 from .communication import FeedbackCycle, MissedFeedback
 from .gripper import JAW_IDLE_MODES, RealManGripper

@@ -1,7 +1,7 @@
 """策略只接收显式传感器读数。侧块位姿目前由仿真提供，后续可替换为感知估计。"""
 from dataclasses import dataclass
 import numpy as np
-from ...control.insertion import guidance
+from ...robot.control.insertion import guidance
 from .config import CENTER, SPACING, DOWN, TABLE, TIP_OFFSET
 from .geometry import slot
 

@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from realman_rl_simtoreal.utils.artifacts import file_sha256
+from realman_rl_simtoreal.common.artifacts import file_sha256
 from experiments.legacy.grasp_lift_ppo import CURRICULUM,environment_config,load_checkpoint,evaluate_model
 from realman_rl_simtoreal.rl.common.artifacts import write_json
 

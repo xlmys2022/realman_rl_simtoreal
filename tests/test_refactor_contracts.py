@@ -1,6 +1,7 @@
 """Behavioral contracts recorded before the progressive structure refactor."""
 import ast
 import hashlib
+from importlib import import_module
 from importlib.util import find_spec
 import json
 from pathlib import Path
@@ -10,16 +11,23 @@ from unittest.mock import patch
 import zipfile
 
 import numpy as np
-from realman_rl_simtoreal.paths import PROJECT_ROOT as ROOT
-from realman_rl_simtoreal.utils import artifacts
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT as ROOT
+from realman_rl_simtoreal.common import artifacts
 
 FIXTURE = json.loads((ROOT/'tests/fixtures/refactor_contracts.json').read_text())
 
 # Fixture paths name the source layout used when the hashes were recorded.
+POLICY_MODULES = {
+    'ppo_tabletop': 'joint',
+    'cartesian_policy': 'cartesian',
+    'cartesian_reach_policy': 'reach_grasp',
+    'vision_policy': 'vision',
+}
+
 PHYSICS_SOURCE_PATHS = {
     'simulation/tabletop_runtime.py': 'simulation/runtime/tabletop.py',
-    'envs/tabletop_cartesian_env.py': 'envs/grasp/tabletop_cartesian_env.py',
-    'envs/tabletop_cartesian_vision_env.py': 'envs/grasp/tabletop_cartesian_vision_env.py',
+    'envs/tabletop_cartesian_env.py': 'tasks/grasp/env.py',
+    'envs/tabletop_cartesian_vision_env.py': 'tasks/grasp/vision_env.py',
 }
 
 
@@ -63,7 +71,7 @@ LEGACY_POLICY_DOCSTRINGS = {'SmoothJointPolicy': 'MLP action means with persiste
 class ArtifactContracts(unittest.TestCase):
     def test_legacy_json_bytes_and_nan_policies(self):
         from realman_rl_simtoreal.rl.common.artifacts import write_json as strict, append_json
-        from realman_rl_simtoreal.rl.ppo_cartesian import write_json as cartesian
+        from realman_rl_simtoreal.rl.algorithms.ppo_grasp import write_json as cartesian
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/'nested/result.json';value={'标签':'夹爪','return_':1.25}
             strict(path,value)
@@ -96,7 +104,7 @@ class ArtifactContracts(unittest.TestCase):
                 self.assertEqual(stored.read('a.py'),a.read_bytes())
 
     def test_cartesian_snapshot_retains_original_source_selection(self):
-        from realman_rl_simtoreal.rl import ppo_cartesian as rl
+        from realman_rl_simtoreal.rl.algorithms import ppo_grasp as rl
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);names=['src/realman_rl_simtoreal/__init__.py','assets/scene.xml','assets/mesh.bin',
                 'scripts/demo.py','pyproject.toml','requirements.txt','requirements-rl.txt','requirements-vision.txt',
@@ -113,7 +121,7 @@ class ArtifactContracts(unittest.TestCase):
 
     def test_legacy_helper_imports_share_one_implementation(self):
         from experiments.legacy import grasp_lift_ppo as ppo_grasp
-        from realman_rl_simtoreal.rl import ppo,ppo_cartesian as cartesian
+        from realman_rl_simtoreal.rl.algorithms import ppo_reach as ppo, ppo_grasp as cartesian
         from realman_rl_simtoreal.rl.common import artifacts as model_artifacts
         self.assertIs(ppo.parameter_hashes,ppo_grasp.parameter_hashes)
         self.assertIs(ppo.optimizer_steps,ppo_grasp.optimizer_steps)
@@ -127,7 +135,13 @@ class FrozenPolicyAndTaskContracts(unittest.TestCase):
         for key,expected in FIXTURE['policy_class_ast_sha256'].items():
             relative,name=key.split(':')
             with self.subTest(policy=key):
-                tree=ast.parse((ROOT/relative).read_text())
+                legacy_module = Path(relative).stem
+                original = 'realman_rl_simtoreal.rl.' + legacy_module
+                current = import_module('realman_rl_simtoreal.rl.policies.' + POLICY_MODULES[legacy_module])
+                policy = getattr(current, name)
+                self.assertIs(getattr(import_module(original), name), policy)
+                self.assertEqual(policy.__module__, original)
+                tree=ast.parse(Path(current.__file__).read_text())
                 node=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name==name)
                 # Restore only the historical documentation node before hashing executable code.
                 self.assertIsNotNone(ast.get_docstring(node))
@@ -165,7 +179,7 @@ class FrozenPolicyAndTaskContracts(unittest.TestCase):
                     node.body.insert(body_index, fn.body[0])
                 if (klass, name) == ('TabletopCartesianEnv', '_hold_tick'):
                     # Compare the actual task predicate and environment state updates together.
-                    task = ast.parse((package/'tasks/grasp/tabletop_cartesian.py').read_text()).body[-1]
+                    task = ast.parse((package/'tasks/grasp/config.py').read_text()).body[-1]
                     self.assertEqual(task.name, 'stable_lift_contact')
 
                     class FormerEnvFields(ast.NodeTransformer):
@@ -201,8 +215,8 @@ class FrozenPolicyAndTaskContracts(unittest.TestCase):
 
 class CartesianCLIContracts(unittest.TestCase):
     def test_obsolete_forwarders_are_not_importable(self):
-        for module in ('cli', 'visualization', 'viewer', 'utils.tabletop_cartesian_cli',
-                       'utils.tabletop_cartesian_render', 'rl.ppo_tabletop_cartesian'):
+        for module in ('cli', 'visualization', 'viewer', 'utils', 'common.tabletop_cartesian_cli',
+                       'common.tabletop_cartesian_render', 'rl.ppo_tabletop_cartesian'):
             with self.subTest(module=module):
                 self.assertIsNone(find_spec('realman_rl_simtoreal.' + module))
 
@@ -243,13 +257,56 @@ def model_state_digest(value):
 
 
 class ExistingCheckpointContracts(unittest.TestCase):
+    def test_old_ppo_loaders_resolve_to_the_current_implementations(self):
+        from realman_rl_simtoreal.rl import ppo, ppo_cartesian, ppo_insertion
+        from realman_rl_simtoreal.rl.algorithms import ppo_grasp, ppo_reach
+        from realman_rl_simtoreal.rl.algorithms import ppo_insertion as insertion
+        self.assertIs(ppo.load_ppo, ppo_reach.load_ppo)
+        self.assertIs(ppo_cartesian.load, ppo_grasp.load)
+        self.assertIs(ppo_insertion.load, insertion.load)
+
+    def test_archived_geometric_policies_match_their_original_snapshots(self):
+        from stable_baselines3 import PPO
+        from realman_rl_simtoreal.rl.algorithms.ppo_grasp import load
+        from realman_rl_simtoreal.rl.policies.geometric import GeometricVisualGraspPPOPolicy
+
+        # Reference actions from each run's own source_snapshot.zip. The second
+        # observation distinguishes the two original grip confidence thresholds.
+        obs = np.zeros((2, 29), dtype=np.float32)
+        obs[:, 22] = .97
+        obs[0, 6:9] = [.5, -.25, .2]
+        obs[0, 20] = .9
+        obs[1, 18] = .30
+        obs[1, 21] = .78
+        obs[1, 11] = np.arcsinh(3.)
+        cases = {
+            'geometric_full_seed1129_r1': [
+                [.06710428, -.03206839, .03856711, .81285018],
+                [.00000042, .00002125, .08352529, -.99980831]],
+            'geometric_full_seed112930_r2': [
+                [.06402635, -.03131533, .04397003, .81202304],
+                [-.00000493, -.00004986, .00033008, -.99989235]],
+        }
+        for run, expected in cases.items():
+            with self.subTest(run=run):
+                path = ROOT/'outputs/grasp/ppo/tabletop_cartesian/realman_transfer'/run/'final/model.zip'
+                if not path.is_file():
+                    self.skipTest('Historical checkpoint unavailable: ' + str(path))
+                model = PPO.load(path, device='cpu')
+                self.assertIs(type(model.policy), GeometricVisualGraspPPOPolicy)
+                actions, _ = model.predict(obs, deterministic=True)
+                np.testing.assert_allclose(actions, expected, atol=1e-7, rtol=0)
+                # The old near-face sensor contract is incompatible with current evaluation.
+                with self.assertRaisesRegex(ValueError, 'Unsupported visual sensor contract'):
+                    load(path)
+
     def test_all_available_saved_models_load_without_inference_or_state_drift(self):
         import torch
         from stable_baselines3 import SAC
-        from realman_rl_simtoreal.rl.ppo import load_ppo
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import load_ppo
         from experiments.legacy.grasp_lift_ppo import load_checkpoint as load_grasp
         from experiments.legacy.tabletop_joint_ppo import load_checkpoint as load_joint
-        from realman_rl_simtoreal.rl.ppo_cartesian import load as load_cartesian
+        from realman_rl_simtoreal.rl.algorithms.ppo_grasp import load as load_cartesian
         from experiments.legacy.bc import load_policy
         old_threads=torch.get_num_threads();torch.set_num_threads(1)
         try:
@@ -296,7 +353,7 @@ class ExistingCheckpointContracts(unittest.TestCase):
 
 class VisualCompositionContracts(unittest.TestCase):
     def test_progress_and_encoding_use_only_explicit_sensor_inputs(self):
-        from realman_rl_simtoreal.envs.grasp.tabletop_cartesian_vision_env import visual_grip_and_hold,encode_visual_observation
+        from realman_rl_simtoreal.tasks.grasp.vision_env import visual_grip_and_hold,encode_visual_observation
         visual=dict(position_m=np.zeros(3),velocity_m_s=np.zeros(3),normal=np.array([0.,0.,1.]),
                     confidence=1.,visible=True,age=0.)
         offset=np.array([0.,0.,-.003]);goal_error=np.zeros(3)
@@ -318,7 +375,7 @@ class VisualCompositionContracts(unittest.TestCase):
 
     def test_composed_helpers_do_not_accept_privileged_environment_info(self):
         import inspect
-        from realman_rl_simtoreal.envs.grasp.tabletop_cartesian_vision_env import visual_grip_and_hold,encode_visual_observation
+        from realman_rl_simtoreal.tasks.grasp.vision_env import visual_grip_and_hold,encode_visual_observation
         for function in (visual_grip_and_hold,encode_visual_observation):
             parameters=inspect.signature(function).parameters
             self.assertNotIn('info',parameters);self.assertNotIn('robot',parameters)
@@ -337,7 +394,7 @@ class TaskOwnershipContracts(unittest.TestCase):
 
     def test_cartesian_training_uses_original_completion_only_overrides(self):
         from realman_rl_simtoreal.apps.training import tabletop_cartesian as training
-        from realman_rl_simtoreal.tasks.grasp import tabletop_cartesian as task
+        from realman_rl_simtoreal.tasks.grasp import config as task
         self.assertIs(training.STAGES, task.STAGES)
         self.assertIs(training.environment_config, task.environment_config)
         self.assertEqual(task.EASY, dict(success_height=.005, height_tolerance=.0005, hold_seconds=.2))

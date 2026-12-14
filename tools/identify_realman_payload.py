@@ -16,9 +16,9 @@ import numpy as np
 from realman_rl_simtoreal.apps.cli.real_hardware import add_arm_arguments, print_json
 from realman_rl_simtoreal.hardware import HardwareError
 from realman_rl_simtoreal.hardware.realman import RealManArm
-from realman_rl_simtoreal.paths import OUTPUTS, ROBOT_MODEL
-from realman_rl_simtoreal.robot.geometry import euler_matrix, transform, validate_transform
-from realman_rl_simtoreal.utils.artifacts import append_json, write_json
+from realman_rl_simtoreal.common.paths import OUTPUTS, ROBOT_MODEL
+from realman_rl_simtoreal.robot.model.geometry import euler_matrix, transform, validate_transform
+from realman_rl_simtoreal.common.artifacts import append_json, write_json
 
 
 OUTPUT_DIR = OUTPUTS / "calibration" / "force"

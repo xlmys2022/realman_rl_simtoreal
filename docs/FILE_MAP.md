@@ -2,11 +2,11 @@
 
 ## 主线入口
 
-- 训练和评估入口在 `scripts/train` 与 `scripts/evaluate`。桌面训练由 `apps/training/tabletop_cartesian.py` 管理，独立回放在 `evaluation/tabletop_cartesian.py`。
-- 插入任务使用 `tasks/insertion/` 定义几何与策略接口，`control/insertion.py` 合成动作，`envs/insertion/` 推进回合。运行命令见 [插入验证](../experiments/validation/INSERTION_VALIDATION.md)。
-- 现场命令从 `scripts/deploy/grasp_real_cube.py` 进入 `apps/real_grasp.py`，再经 `deployment/ppo_startup.py`、`ppo_preflight.py`、`ppo_grasp.py` 和 `policies.py` 完成准备、预检和策略交接。
+- 训练和评估入口在 `scripts/train` 与 `scripts/evaluate`。桌面训练由 `apps/training/tabletop_cartesian.py` 管理，独立回放在 `evaluation/grasp.py`。
+- 插入任务使用 `tasks/insertion/` 定义几何与策略接口，`robot/control/insertion.py` 合成动作，`tasks/insertion/env.py` 推进回合。运行命令见 [插入验证](../experiments/validation/INSERTION_VALIDATION.md)。
+- 现场命令从 `scripts/deploy/grasp_real_cube.py` 进入 `apps/deployment/main.py`，再经同目录的 `ppo_startup.py`、`ppo_preflight.py`、`ppo_grasp.py` 和 `policies.py` 完成准备、预检和策略交接。
 - `hardware/sdk.py` 持有唯一控制器句柄。`hardware/communication.py` 负责节拍与缺测恢复，`hardware/cartesian_servo.py` 负责有界下发和反馈确认。
-- `tasks/grasp/tabletop_policy_io.py` 和 `tasks/reach/observation.py` 定义策略数据契约。`monitoring/run_log.py` 写运行事件，`monitoring/communication.py` 提供只读诊断及统计。
+- `tasks/grasp/policy_io.py` 和 `tasks/reach/observation.py` 定义策略数据契约。`common/monitoring/run_log.py` 写运行事件，`common/monitoring/communication.py` 提供只读诊断及统计。
 - SDK 通信监控、HSV 标定和末端负载辨识的独立入口见 [工具说明](../tools/README.md)。
 - 完整职责和依赖见 [架构](architecture.md)，历史入口见 [实验归档](../experiments/README.md)。
 
@@ -238,6 +238,15 @@ realman_rl_simtoreal/
 │       │   │   ├── real_hardware.py
 │       │   │   ├── tabletop_cartesian.py
 │       │   │   └── tabletop_installation.py
+│       │   ├── deployment/
+│       │   │   ├── __init__.py
+│       │   │   ├── grasp_config.py
+│       │   │   ├── main.py
+│       │   │   ├── policies.py
+│       │   │   ├── ppo_grasp.py
+│       │   │   ├── ppo_preflight.py
+│       │   │   ├── ppo_startup.py
+│       │   │   └── real_grasp.py
 │       │   ├── training/
 │       │   │   ├── __init__.py
 │       │   │   ├── insertion.py
@@ -250,47 +259,32 @@ realman_rl_simtoreal/
 │       │   │   ├── tabletop_cartesian.py
 │       │   │   ├── viewer.py
 │       │   │   └── vision_grasp.py
-│       │   ├── __init__.py
-│       │   └── real_grasp.py
-│       ├── control/
-│       │   ├── __init__.py
-│       │   ├── cartesian.py
-│       │   ├── insertion.py
-│       │   ├── joint_path.py
-│       │   └── kinematics.py
-│       ├── deployment/
-│       │   ├── __init__.py
-│       │   ├── grasp_config.py
-│       │   ├── policies.py
-│       │   ├── ppo_grasp.py
-│       │   ├── ppo_preflight.py
-│       │   ├── ppo_startup.py
-│       │   └── real_grasp.py
-│       ├── envs/
-│       │   ├── grasp/
+│       │   └── __init__.py
+│       ├── common/
+│       │   ├── monitoring/
 │       │   │   ├── __init__.py
-│       │   │   ├── grasp_lift_env.py
-│       │   │   ├── tabletop_cartesian_env.py
-│       │   │   └── tabletop_cartesian_vision_env.py
-│       │   ├── insertion/
-│       │   │   ├── __init__.py
-│       │   │   └── insertion_env.py
-│       │   ├── reach/
-│       │   │   ├── __init__.py
-│       │   │   ├── reach_env.py
-│       │   │   ├── sequence_reach_env.py
-│       │   │   └── wrappers.py
+│       │   │   ├── communication.py
+│       │   │   ├── communication_monitor.py
+│       │   │   ├── rollout.py
+│       │   │   └── run_log.py
 │       │   ├── __init__.py
-│       │   └── factory.py
+│       │   ├── artifacts.py
+│       │   ├── demo_helpers.py
+│       │   ├── metrics.py
+│       │   └── paths.py
 │       ├── evaluation/
 │       │   ├── __init__.py
 │       │   ├── baselines.py
+│       │   ├── grasp.py
 │       │   ├── grasp_lift.py
 │       │   ├── insertion.py
 │       │   ├── metrics.py
-│       │   ├── reach.py
-│       │   └── tabletop_cartesian.py
+│       │   └── reach.py
 │       ├── hardware/
+│       │   ├── vendor/
+│       │   │   ├── __init__.py
+│       │   │   ├── realman_fk.py
+│       │   │   └── realman_ik.py
 │       │   ├── __init__.py
 │       │   ├── cartesian_servo.py
 │       │   ├── communication.py
@@ -301,27 +295,25 @@ realman_rl_simtoreal/
 │       │   ├── safety.py
 │       │   ├── sdk.py
 │       │   └── workcell.py
-│       ├── monitoring/
-│       │   ├── __init__.py
-│       │   ├── communication.py
-│       │   ├── communication_monitor.py
-│       │   ├── rollout.py
-│       │   └── run_log.py
-│       ├── perception/
-│       │   ├── __init__.py
-│       │   ├── calibration.py
-│       │   ├── hand_eye_audit.py
-│       │   ├── localization.py
-│       │   ├── rgbd.py
-│       │   ├── rgbd_recording.py
-│       │   └── z_reference.py
 │       ├── rl/
+│       │   ├── algorithms/
+│       │   │   ├── __init__.py
+│       │   │   ├── ppo_grasp.py
+│       │   │   ├── ppo_insertion.py
+│       │   │   └── ppo_reach.py
 │       │   ├── common/
 │       │   │   ├── __init__.py
 │       │   │   ├── artifacts.py
 │       │   │   ├── env_factory.py
 │       │   │   ├── inference.py
 │       │   │   └── logging.py
+│       │   ├── policies/
+│       │   │   ├── __init__.py
+│       │   │   ├── cartesian.py
+│       │   │   ├── geometric.py
+│       │   │   ├── joint.py
+│       │   │   ├── reach_grasp.py
+│       │   │   └── vision.py
 │       │   ├── __init__.py
 │       │   ├── cartesian_policy.py
 │       │   ├── cartesian_reach_policy.py
@@ -331,12 +323,28 @@ realman_rl_simtoreal/
 │       │   ├── ppo_tabletop.py
 │       │   └── vision_policy.py
 │       ├── robot/
-│       │   ├── __init__.py
-│       │   ├── geometry.py
-│       │   ├── gripper.py
-│       │   ├── observation_poses.py
-│       │   ├── realman_config.py
-│       │   └── state.py
+│       │   ├── control/
+│       │   │   ├── __init__.py
+│       │   │   ├── cartesian.py
+│       │   │   ├── insertion.py
+│       │   │   ├── joint_path.py
+│       │   │   └── kinematics.py
+│       │   ├── model/
+│       │   │   ├── __init__.py
+│       │   │   ├── geometry.py
+│       │   │   ├── gripper.py
+│       │   │   ├── observation_poses.py
+│       │   │   ├── realman_config.py
+│       │   │   └── state.py
+│       │   ├── perception/
+│       │   │   ├── __init__.py
+│       │   │   ├── calibration.py
+│       │   │   ├── hand_eye_audit.py
+│       │   │   ├── localization.py
+│       │   │   ├── rgbd.py
+│       │   │   ├── rgbd_recording.py
+│       │   │   └── z_reference.py
+│       │   └── __init__.py
 │       ├── simulation/
 │       │   ├── devices/
 │       │   │   ├── __init__.py
@@ -365,33 +373,31 @@ realman_rl_simtoreal/
 │       ├── tasks/
 │       │   ├── grasp/
 │       │   │   ├── __init__.py
+│       │   │   ├── config.py
+│       │   │   ├── env.py
 │       │   │   ├── lift.py
-│       │   │   ├── tabletop_cartesian.py
-│       │   │   ├── tabletop_cartesian_reward.py
-│       │   │   └── tabletop_policy_io.py
+│       │   │   ├── lift_env.py
+│       │   │   ├── policy_io.py
+│       │   │   ├── reward.py
+│       │   │   └── vision_env.py
 │       │   ├── insertion/
 │       │   │   ├── __init__.py
 │       │   │   ├── config.py
+│       │   │   ├── env.py
 │       │   │   ├── geometry.py
 │       │   │   ├── policy_io.py
 │       │   │   └── reward.py
 │       │   ├── reach/
 │       │   │   ├── __init__.py
 │       │   │   ├── config.py
+│       │   │   ├── env.py
 │       │   │   ├── observation.py
-│       │   │   └── reward.py
-│       │   └── __init__.py
-│       ├── utils/
+│       │   │   ├── reward.py
+│       │   │   ├── sequence_env.py
+│       │   │   └── wrappers.py
 │       │   ├── __init__.py
-│       │   ├── artifacts.py
-│       │   ├── demo_helpers.py
-│       │   └── metrics.py
-│       ├── vendor/
-│       │   ├── __init__.py
-│       │   ├── realman_fk.py
-│       │   └── realman_ik.py
-│       ├── __init__.py
-│       └── paths.py
+│       │   └── factory.py
+│       └── __init__.py
 ├── tests/
 │   ├── fixtures/
 │   │   ├── reach_env_legacy_contract.json

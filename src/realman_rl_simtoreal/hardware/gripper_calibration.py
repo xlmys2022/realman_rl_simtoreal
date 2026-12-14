@@ -10,8 +10,8 @@ import json
 from pathlib import Path
 from typing import Literal
 
-from ..robot.realman_config import REALMAN_TABLETOP
-from ..perception.calibration import CalibrationError
+from ..robot.model.realman_config import REALMAN_TABLETOP
+from ..robot.perception.calibration import CalibrationError
 
 
 JawDirection = Literal["opening", "closing"]

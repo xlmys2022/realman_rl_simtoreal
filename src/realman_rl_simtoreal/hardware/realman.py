@@ -6,12 +6,12 @@ from time import monotonic, sleep
 
 import numpy as np
 
-from ..robot.state import ArmState
-from ..paths import ROBOT_MODEL
-from ..robot.geometry import euler_matrix, modified_dh_transform, transform
+from ..robot.model.state import ArmState
+from ..common.paths import ROBOT_MODEL
+from ..robot.model.geometry import euler_matrix, modified_dh_transform, transform
 from . import HardwareError, HardwareTimeout
 from .sdk import RealManConnection
-from ..robot.realman_config import REALMAN_HARDWARE, REALMAN_TABLETOP
+from ..robot.model.realman_config import REALMAN_HARDWARE, REALMAN_TABLETOP
 from .safety import MotionLimits, MotionSafetyError, MotionSpeedMonitor
 
 

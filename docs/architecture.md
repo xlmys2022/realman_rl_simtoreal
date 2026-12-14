@@ -2,17 +2,26 @@
 
 ## 依赖和职责
 
-- `scripts` 解析启动方式或调用应用入口。`apps` 加载配置、组装环境与服务、管理训练或部署进程。
-- `tasks` 定义训练配置、目标采样、奖励、完成判据和策略输入输出。Reach 字典观测保留米制目标，视觉抓取使用 29 维观测和 4 维增量动作。
-- `envs` 管理 Gymnasium 空间、`reset`、`step` 和回合状态。它根据任务配置调用仿真执行器，汇总物理读回并交给任务判据。
-- `rl` 管理 PPO 构建、SB3 回调、CPU 权重加载、推理和参数指纹。`evaluation` 使用固定种子独立回放，调用方提供策略，报告包含物理验收结果。
-- `robot` 定义机构尺寸、6FB 铭牌和安装参数、Base/世界坐标约定、固定观察位、夹距几何和反馈数据结构。
-- `control` 提供 FK、IK、空间参考投影、位移限幅和关节路径搜索。模型运动学使用独立的 MuJoCo 计算状态。
-- `simulation` 加载 XML 和物理装配，推进动力学，模拟夹爪与 RGB-D，检查接触和执行器限制。桌面模型的静态几何检查同时供真机碰撞预测调用。
-- `hardware` 管理真实设备。`sdk.py` 串行收发，`realman.py` 和 `gripper.py` 转换回包与下发指令，`communication.py` 管理回读节拍与超时，`safety.py` 和 `workcell.py` 检查速度、工作区、关节与碰撞，`cartesian_servo.py` 管理每个设备的在途目标与止停。
-- `perception` 读取手眼、TCP 和 HSV 标定，从对齐 RGB-D 恢复 Base 系的方块位姿。真实相机连接由 `hardware/realsense.py` 管理。
-- `deployment` 负责现场预检、传统观察位准备、Reach/Lift 策略适配、确认和交接。它向硬件公开接口提交米制目标。
-- `monitoring` 汇总诊断时延和闭环运行事件。`vendor` 提供厂家 FK/IK 对照接口，`utils` 提供通用文件和数值工具。
+| 子包 | 职责 |
+| --- | --- |
+| `apps` | 组织训练、可视化与部署。`apps/deployment/main.py` 处理现场命令，调用同目录的预检、启动、策略适配和交接模块。 |
+| `common` | `paths.py` 定位仓库资源，`artifacts.py` 处理文件和摘要，`monitoring/` 记录诊断时延与运行事件。 |
+| `evaluation` | 用固定种子独立回放调用方提供的策略，汇总物理验收结果。 |
+| `hardware` | `sdk.py` 串行收发，臂、夹爪和相机驱动负责设备交互。`communication.py` 管理回读节拍与超时，`safety.py` 和 `workcell.py` 检查运动约束，`cartesian_servo.py` 管理在途目标与止停。`vendor/` 提供厂家 FK/IK 对照接口。 |
+| `rl` | `algorithms/` 管理 PPO 构建、回调与检查点，`policies/` 定义自定义网络，`common/` 共享 SB3 环境包装、推理、日志和权重指纹。 |
+| `robot` | `model/` 定义机构尺寸、安装参数、坐标、观察位和反馈结构。`control/` 提供 FK、IK、位移限幅及路径搜索。`perception/` 读取标定并从 RGB-D 恢复 Base 系方块位姿。 |
+| `simulation` | 加载 XML、装配模型、推进动力学、模拟夹爪和 RGB-D，检查接触与执行器限制。桌面静态几何检查也供真机碰撞预测使用。 |
+| `tasks` | `reach/`、`grasp/`、`insertion/` 各自包含 Gymnasium 环境、配置、奖励和策略接口。环境维护回合状态并推进仿真。配置和策略编解码可单独导入。 |
+
+## 任务代码位置
+
+| 任务 | 环境 | 策略接口 | PPO | 独立评估 |
+| --- | --- | --- | --- | --- |
+| Reach | `tasks/reach/env.py`、`sequence_env.py` | `tasks/reach/observation.py` | `rl/algorithms/ppo_reach.py` | `evaluation/reach.py` |
+| Grasp | `tasks/grasp/env.py`、`vision_env.py` | `tasks/grasp/policy_io.py` | `rl/algorithms/ppo_grasp.py` | `evaluation/grasp.py` |
+| Insertion | `tasks/insertion/env.py` | `tasks/insertion/policy_io.py` | `rl/algorithms/ppo_insertion.py` | `evaluation/insertion.py` |
+
+`tasks/factory.py` 选择单目标或连续 Reach 环境，以及真值或视觉抓取环境。插入任务直接构造 `InsertionEnv`。旧局部夹持环境与奖励分别在 `tasks/grasp/lift_env.py` 和 `tasks/grasp/lift.py`。
 
 核心依赖向下流动。仿真与任务层可以独立导入，硬件闭环接受米制运动请求和碰撞模型。两条执行路径通过任务契约交换策略数据。
 
@@ -42,4 +51,8 @@ RealMan SDK 使用单线程模式和独占连接。机械臂与夹爪按原顺�
 
 内部长度用 m，仿真关节与工具旋转用 rad，控制器关节回读用度，夹爪力按 SDK 的 g 读值。终端诊断可将距离换算成 mm。变换 `T_A_B` 将 B 系向量变到 A 系。现场 Base/Grip_plus TCP 由控制器 DH 法兰 FK 与手眼文件中的法兰到 TCP 变换组成。
 
-`config.json` 和 `state.json` 与 `model.zip` 同目录。当前真机模式检查场景、观测顺序、动作契约、自定义策略类、已完成更新、权重指纹与标定 SHA-256。旧关节 PPO 的网络类保留在原模块路径，归档入口可读取旧模型。早期 BC 使用 state_dict，由归档代码实例化网络后加载。
+`config.json` 和 `state.json` 与 `model.zip` 同目录。当前真机模式检查场景、观测顺序、动作契约、自定义策略类、已完成更新、权重指纹与标定 SHA-256。早期 BC 使用 state_dict，由归档代码实例化网络后加载。
+
+SB3 用模块名和类名查找网络。实现位于 `rl/policies/`，`rl/cartesian_policy.py`、`rl/cartesian_reach_policy.py`、`rl/vision_policy.py` 和 `rl/ppo_tabletop.py` 保留历史导入路径。新保存的策略也沿用这些序列化名称。`rl/ppo.py`、`rl/ppo_cartesian.py` 和 `rl/ppo_insertion.py` 继续提供原有的模型加载函数。
+
+两个早期几何视觉实验使用 `realman_d435_near_faces_cube_v1`。可通过 SB3 的 `PPO.load(path, device="cpu")` 加载权重，使用原观测离线推理。复现完整实验需要对应的 `source_snapshot.zip`。当前仿真评估和真机部署仍核对各自的传感器及策略契约。

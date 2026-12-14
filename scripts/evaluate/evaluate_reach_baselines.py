@@ -10,7 +10,7 @@ import gymnasium
 import mujoco
 import numpy as np
 
-from realman_rl_simtoreal.paths import OUTPUTS
+from realman_rl_simtoreal.common.paths import OUTPUTS
 from realman_rl_simtoreal.evaluation.baselines import (
     rule_action, evaluate_policy, validate_transition, reward_comparison, profile_components)
 from realman_rl_simtoreal.evaluation.metrics import latency_summary, goal_distribution

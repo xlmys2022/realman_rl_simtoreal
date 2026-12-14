@@ -11,7 +11,7 @@
 python -I tools/communication_monitor.py
 
 # 部署终端，CONTROLLER_IP 为现场控制器的 IPv4 地址
-REALMAN_SDK_OBSERVER=realman_rl_simtoreal.monitoring.communication_monitor:create_publisher \
+REALMAN_SDK_OBSERVER=realman_rl_simtoreal.common.monitoring.communication_monitor:create_publisher \
   python -I scripts/deploy/grasp_real_cube.py ppo --ip "$CONTROLLER_IP" --plan-observation
 ```
 

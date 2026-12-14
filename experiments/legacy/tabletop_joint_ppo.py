@@ -9,8 +9,8 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 
 from experiments.legacy.tabletop_pick_env import TabletopPickEnv, PPOTabletopEnv, ENCODING, encode, ACTION_CONTRACT
-from realman_rl_simtoreal.paths import PROJECT_ROOT,TABLETOP_PICK_SCENE
-from realman_rl_simtoreal.utils.artifacts import file_hashes
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT,TABLETOP_PICK_SCENE
+from realman_rl_simtoreal.common.artifacts import file_hashes
 from experiments.legacy.tabletop_joint_task import TABLETOP_PICK_CONFIG, CURRICULUM, REWARD, environment_config, features, potential, shaped_reward
 from realman_rl_simtoreal.evaluation.grasp_lift import rollout
 from realman_rl_simtoreal.evaluation.metrics import summarize_grasp_episodes
@@ -18,7 +18,7 @@ from realman_rl_simtoreal.rl.common.env_factory import grasp_training_vector
 from realman_rl_simtoreal.rl.common.artifacts import append_json, write_json, parameter_hashes, optimizer_steps
 
 from realman_rl_simtoreal.rl.common.inference import deterministic_action, load_cpu_ppo
-from realman_rl_simtoreal.rl.ppo_tabletop import SmoothJointPolicy
+from realman_rl_simtoreal.rl.policies.joint import SmoothJointPolicy
 
 
 PPO_PARAMETERS=dict(learning_rate=3e-4,n_steps=256,batch_size=256,n_epochs=10,
@@ -67,8 +67,8 @@ def metadata():
     for folder in ('assets/robots/rml63','assets/grippers/eg2_4c2'):
         assets.update(p for p in (PROJECT_ROOT/folder).rglob('*') if p.is_file())
     sources=[PROJECT_ROOT/'src/realman_rl_simtoreal'/p for p in (
-        'envs/grasp/grasp_lift_env.py','rl/ppo_tabletop.py',
-        'simulation/physics/model.py','simulation/physics/joint_control.py','control/kinematics.py',
+        'tasks/grasp/lift_env.py','rl/policies/joint.py',
+        'simulation/physics/model.py','simulation/physics/joint_control.py','robot/control/kinematics.py',
         'simulation/physics/grasp_contact.py','simulation/devices/mujoco_gripper.py','evaluation/grasp_lift.py')]
     sources += [Path(__file__), Path(__file__).with_name('tabletop_pick_env.py'),
                 Path(__file__).with_name('tabletop_joint_task.py')]

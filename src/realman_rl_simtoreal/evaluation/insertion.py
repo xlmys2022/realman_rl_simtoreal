@@ -2,7 +2,7 @@
 from collections import Counter
 import numpy as np
 
-from ..envs.insertion.insertion_env import InsertionEnv
+from ..tasks.insertion.env import InsertionEnv
 from ..rl.common.artifacts import cartesian_model_hashes, optimizer_steps
 from ..tasks.insertion.policy_io import decode
 from ..tasks.insertion.geometry import physical_status

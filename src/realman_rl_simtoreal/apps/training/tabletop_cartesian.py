@@ -10,22 +10,22 @@ from stable_baselines3.common.logger import configure
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecCheckNan
 
-from ...envs.factory import make_tabletop_cartesian_env
-from ...evaluation.tabletop_cartesian import evaluate_ppo as evaluate
-from ...rl.cartesian_policy import reset_critic, reset_jaw_head
-from ...rl.cartesian_reach_policy import (
+from ...tasks.factory import make_tabletop_cartesian_env
+from ...evaluation.grasp import evaluate_ppo as evaluate
+from ...rl.policies.cartesian import reset_critic, reset_jaw_head
+from ...rl.policies.reach_grasp import (
     ReachGraspPPOPolicy, branch_hashes, initialize_reach_arm, validate_reach_policy,
 )
 from ...rl.common.artifacts import cartesian_model_hashes as hashes
 from ...rl.common.artifacts import cartesian_provenance, optimizer_steps
-from ...rl.ppo_cartesian import Audit, capture_sources, load, make_model, save, write_json
-from ...rl.vision_policy import VisualReachGraspPPOPolicy, transfer_visual_observation_inputs
-from ...robot.gripper import CONTACT_MEASUREMENT, MAX_WIDTH
-from ...robot.observation_poses import REALMAN_TRANSFER_PROFILE, startup_contract
-from ...tasks.grasp.tabletop_cartesian import STAGES, environment_config
-from ...tasks.grasp.tabletop_cartesian_reward import REWARD
-from ...tasks.grasp.tabletop_policy_io import action_contract, observation_fields, vision_contract
-from ...utils.artifacts import file_sha256
+from ...rl.algorithms.ppo_grasp import Audit, capture_sources, load, make_model, save, write_json
+from ...rl.policies.vision import VisualReachGraspPPOPolicy, transfer_visual_observation_inputs
+from ...robot.model.gripper import CONTACT_MEASUREMENT, MAX_WIDTH
+from ...robot.model.observation_poses import REALMAN_TRANSFER_PROFILE, startup_contract
+from ...tasks.grasp.config import STAGES, environment_config
+from ...tasks.grasp.reward import REWARD
+from ...tasks.grasp.policy_io import action_contract, observation_fields, vision_contract
+from ...common.artifacts import file_sha256
 
 
 def train(args):
@@ -46,7 +46,7 @@ def train(args):
     if args.init_model:source,saved=load(args.init_model,allow_legacy_startup=True,allow_legacy_observation=True)
     reach_source=reach_transform=reach_saved=None
     if init_reach:
-        from ...rl.ppo import load_ppo as load_reach_ppo
+        from ...rl.algorithms.ppo_reach import load_ppo as load_reach_ppo
         reach_source,reach_transform,reach_saved=load_reach_ppo(init_reach)
         if (reach_transform.observation_mode!='goal_relative_v3' or reach_source.num_timesteps<=0
                 or optimizer_steps(reach_source)<=0):
@@ -138,8 +138,8 @@ def train(args):
     goal_features=None
     if init_reach or visual_scratch:
         import mujoco
-        from ...paths import DEFAULT_SCENE as REACH_SCENE
-        from ...control.kinematics import Kinematics
+        from ...common.paths import DEFAULT_SCENE as REACH_SCENE
+        from ...robot.control.kinematics import Kinematics
         if init_reach and reach_saved['environment']['control_period']!=cfg.control_period:
             dev.close();raise ValueError('Reach transfer requires the same physical control period')
         home=Kinematics(mujoco.MjModel.from_xml_path(str(REACH_SCENE))).home_position
@@ -161,7 +161,7 @@ def train(args):
     shift = None
     if rebase:
         from ...simulation.runtime.tabletop import TabletopRuntime
-        from ...tasks.grasp.tabletop_cartesian import CartesianTabletopConfig
+        from ...tasks.grasp.config import CartesianTabletopConfig
 
         source_config = CartesianTabletopConfig(**saved_environment)
         source_robot = TabletopRuntime(source_config)

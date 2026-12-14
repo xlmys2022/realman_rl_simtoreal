@@ -19,11 +19,11 @@ import mujoco
 import numpy as np
 from gymnasium.utils.env_checker import check_env
 
-from realman_rl_simtoreal.envs.reach.reach_env import ReachEnv
-from realman_rl_simtoreal.paths import PROJECT_ROOT
+from realman_rl_simtoreal.tasks.reach.env import ReachEnv
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT
 from realman_rl_simtoreal.tasks.reach.config import ENV_CONFIG, task_environment
 from realman_rl_simtoreal.tasks.reach.observation import FEATURE_KEYS, ReachTransform, features, observation_metadata, checkpoint_transform
-from realman_rl_simtoreal.envs.reach.wrappers import ScaledReachObservation
+from realman_rl_simtoreal.tasks.reach.wrappers import ScaledReachObservation
 
 
 def script(path):
@@ -249,7 +249,7 @@ class ObservationPolicyTests(unittest.TestCase):
         from stable_baselines3.common.policies import MultiInputActorCriticPolicy
         from stable_baselines3.common.torch_layers import CombinedExtractor
         from realman_rl_simtoreal.rl.common.env_factory import training_env
-        from realman_rl_simtoreal.rl.ppo import make_ppo, PPO_CONFIG
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import make_ppo, PPO_CONFIG
         torch.set_num_threads(1)
         for mode, size in [('legacy', 33), ('fetch_like_v1', 12), ('goal_relative_v1', 12)]:
             env, transform = training_env(dict(observation_mode=mode))
@@ -309,7 +309,7 @@ class ObservationPolicyTests(unittest.TestCase):
 
     def test_same_size_fetch_and_relative_models_cannot_exchange_configs(self):
         from realman_rl_simtoreal.rl.common.env_factory import training_env
-        from realman_rl_simtoreal.rl.ppo import make_ppo, load_ppo, save_ppo_checkpoint
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import make_ppo, load_ppo, save_ppo_checkpoint
         env, transform = training_env(dict(observation_mode='goal_relative_v1'))
         self.addCleanup(env.close)
         model, _ = make_ppo(env, 2026)
@@ -349,7 +349,7 @@ class ObservationPolicyTests(unittest.TestCase):
     def test_g_historical_schema_load_and_deterministic_predictions(self):
         import torch
         from realman_rl_simtoreal.rl.common.env_factory import training_env
-        from realman_rl_simtoreal.rl.ppo import make_ppo, load_ppo
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import make_ppo, load_ppo
         torch.set_num_threads(1)
         env, transform = training_env({});self.addCleanup(env.close)
         model, _ = make_ppo(env, 2026)
@@ -366,7 +366,7 @@ class ObservationPolicyTests(unittest.TestCase):
                 load_ppo(path/'model.zip', observation_mode='fetch_like_v1')
 
     def test_g_actual_prechange_legacy_checkpoint_when_available(self):
-        from realman_rl_simtoreal.rl.ppo import load_ppo
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import load_ppo
         baseline = json.loads((PROJECT_ROOT/'tests/fixtures/reach_legacy_policy_predictions.json').read_text())
         path = PROJECT_ROOT/baseline['path']
         if not path.exists():self.skipTest('Historical local artifact absent; portable schema=1 test still runs')
@@ -413,7 +413,7 @@ class FetchPPOSmokeTests(unittest.TestCase):
         cls.config = json.loads((cls.folder/'config.json').read_text())
 
     def test_f_one_complete_default_rollout_actor_critic_updates_and_finite_losses(self):
-        from realman_rl_simtoreal.rl.ppo import PPO_CONFIG, load_ppo, optimizer_steps, TRAIN_METRICS
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import PPO_CONFIG, load_ppo, optimizer_steps, TRAIN_METRICS
         self.assertEqual(self.config['ppo'], PPO_CONFIG)
         self.assertEqual(self.summary['status'], 'completed')
         self.assertEqual([self.summary[k] for k in ('actual_timesteps', 'completed_rollout_updates', 'epoch_updates', 'optimizer_steps')],
@@ -434,7 +434,7 @@ class FetchPPOSmokeTests(unittest.TestCase):
         self.assertGreater(evidence['physics_steps'], 0)
 
     def test_f_all_checkpoints_metadata_reload_and_mismatch_refusal(self):
-        from realman_rl_simtoreal.rl.ppo import load_ppo, save_ppo_checkpoint
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import load_ppo, save_ppo_checkpoint
         model, transform, config = load_ppo(self.folder/'final/model.zip')
         with ReachEnv(**config['environment']) as env:
             obs, _ = env.reset(seed=1, options={'goal_index':0})
@@ -449,7 +449,7 @@ class FetchPPOSmokeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'observation_mode mismatch'):
             load_ppo(self.folder/'final/model.zip', observation_mode='legacy')
         from realman_rl_simtoreal.rl.common.env_factory import training_env
-        from realman_rl_simtoreal.rl.ppo import make_ppo
+        from realman_rl_simtoreal.rl.algorithms.ppo_reach import make_ppo
         legacy_env, _ = training_env({});self.addCleanup(legacy_env.close)
         old, _ = make_ppo(legacy_env, 1)
         with self.assertRaisesRegex(ValueError, 'observation_space'):

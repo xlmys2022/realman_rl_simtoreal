@@ -8,22 +8,22 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from realman_rl_simtoreal.perception.calibration import DEFAULT_CALIBRATION, load_calibration
-from realman_rl_simtoreal.deployment.grasp_config import (
+from realman_rl_simtoreal.robot.perception.calibration import DEFAULT_CALIBRATION, load_calibration
+from realman_rl_simtoreal.apps.deployment.grasp_config import (
     GraspGeometry, GraspSite, grasp_site, gripper_limits, gripper_opening_limits,
 )
 from realman_rl_simtoreal.hardware.workcell import check_tcp_path
-from realman_rl_simtoreal.deployment.real_grasp import GRASP_STAGES, execute_grasp, plan_grasp
-from realman_rl_simtoreal.perception.localization import RealCubeLocalizer, StationaryCube, cube_outline_yaw
+from realman_rl_simtoreal.apps.deployment.real_grasp import GRASP_STAGES, execute_grasp, plan_grasp
+from realman_rl_simtoreal.robot.perception.localization import RealCubeLocalizer, StationaryCube, cube_outline_yaw
 from realman_rl_simtoreal.hardware import HardwareError
-from realman_rl_simtoreal.robot.state import ArmState, GripperState
+from realman_rl_simtoreal.robot.model.state import ArmState, GripperState
 from realman_rl_simtoreal.hardware.gripper import RealManGripper
 from realman_rl_simtoreal.hardware.safety import GripperLimits, MotionLimits, MotionSafetyError
-from realman_rl_simtoreal.paths import PROJECT_ROOT, TABLETOP_CARTESIAN_REALMAN_SCENE
-from realman_rl_simtoreal.perception.rgbd import RgbdFrame
-from realman_rl_simtoreal.control.kinematics import ToolKinematics
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT, TABLETOP_CARTESIAN_REALMAN_SCENE
+from realman_rl_simtoreal.robot.perception.rgbd import RgbdFrame
+from realman_rl_simtoreal.robot.control.kinematics import ToolKinematics
 from realman_rl_simtoreal.simulation.physics.model import load_model
-from realman_rl_simtoreal.robot.geometry import inverse, transform
+from realman_rl_simtoreal.robot.model.geometry import inverse, transform
 
 
 class VisualGraspTests(unittest.TestCase):
@@ -138,7 +138,7 @@ class VisualGraspTests(unittest.TestCase):
         live = self.pose.copy()
         commands = []
         # 替身关节只用于测试流程。真实 MuJoCo FK/IK 由独立用例覆盖。
-        path_preflight = patch("realman_rl_simtoreal.deployment.real_grasp.check_tcp_path")
+        path_preflight = patch("realman_rl_simtoreal.apps.deployment.real_grasp.check_tcp_path")
         self.check_segment = path_preflight.start()
         self.addCleanup(path_preflight.stop)
 

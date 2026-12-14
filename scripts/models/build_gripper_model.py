@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 import mujoco
 import numpy as np
 
-from realman_rl_simtoreal.paths import GRIPPER_ASSETS as ASSETS, ROBOT_ASSETS, ROBOT_MODEL
+from realman_rl_simtoreal.common.paths import GRIPPER_ASSETS as ASSETS, ROBOT_ASSETS, ROBOT_MODEL
 
 INTERNAL_PAIRS = [('4C2_baselink', f'4C2_Link{i}') for i in range(1, 5)] + [
     ('4C2_Link1', '4C2_Link2'), ('4C2_Link3', '4C2_Link4'),

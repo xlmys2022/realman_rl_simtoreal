@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import patch
 import numpy as np
 
-from realman_rl_simtoreal.perception.rgbd import RgbdFrame,OrangeCubeDetector,VisualTracker,orange_mask,backproject
-from realman_rl_simtoreal.paths import PROJECT_ROOT as ROOT
+from realman_rl_simtoreal.robot.perception.rgbd import RgbdFrame,OrangeCubeDetector,VisualTracker,orange_mask,backproject
+from realman_rl_simtoreal.common.paths import PROJECT_ROOT as ROOT
 
 
 def synthetic_cube(center=(.04,0,.05),timestamp=0.,occlude=False,tilt_rad=0.):
@@ -106,7 +106,7 @@ class RgbdPerceptionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'not detected'):tracker.state(.4)
 
     def test_perception_and_camera_adapter_do_not_read_simulator_object_state(self):
-        pure=(ROOT/'src/realman_rl_simtoreal/perception/rgbd.py').read_text()
+        pure=(ROOT/'src/realman_rl_simtoreal/robot/perception/rgbd.py').read_text()
         adapter=(ROOT/'src/realman_rl_simtoreal/simulation/devices/mujoco_rgbd_camera.py').read_text()
         for forbidden in ('object_qadr','target_free','target_object','qpos','qvel','segmentation_rendering'):
             self.assertNotIn(forbidden,pure);self.assertNotIn(forbidden,adapter)
@@ -117,7 +117,7 @@ class VisualPolicyTests(unittest.TestCase):
     def test_submillimetre_camera_noise_does_not_chase_a_completed_goal(self):
         import torch
         from gymnasium import spaces
-        from realman_rl_simtoreal.rl.vision_policy import VisualCartesianGoalFeatures
+        from realman_rl_simtoreal.rl.policies.vision import VisualCartesianGoalFeatures
         features=VisualCartesianGoalFeatures(spaces.Box(-np.inf,np.inf,(29,),np.float32),
             source_home=[.2,0,.5],observation_anchor=[.1,0,.35])
         obs=torch.zeros(2,29);obs[:,21]=1.;obs[:,8]=np.arcsinh(-.003/.01)
@@ -130,7 +130,7 @@ class VisualPolicyTests(unittest.TestCase):
     def test_lift_features_follow_visual_object_error_instead_of_fixed_tcp_height(self):
         import torch
         from gymnasium import spaces
-        from realman_rl_simtoreal.rl.vision_policy import VisualCartesianGoalFeatures
+        from realman_rl_simtoreal.rl.policies.vision import VisualCartesianGoalFeatures
         features=VisualCartesianGoalFeatures(spaces.Box(-np.inf,np.inf,(29,),np.float32),
             source_home=[.2,0,.5],observation_anchor=[.1,0,.35])
         obs=torch.zeros(2,29);obs[:,:3]=torch.tensor([.8,0,.08])
@@ -142,7 +142,7 @@ class VisualPolicyTests(unittest.TestCase):
     def test_camera_contract_transfer_discards_force_weights_and_remains_ppo_trainable(self):
         import torch
         from gymnasium import spaces
-        from realman_rl_simtoreal.rl.vision_policy import VisualReachGraspPPOPolicy,transfer_visual_observation_inputs
+        from realman_rl_simtoreal.rl.policies.vision import VisualReachGraspPPOPolicy,transfer_visual_observation_inputs
         torch.set_num_threads(1)
         policy=VisualReachGraspPPOPolicy(spaces.Box(-np.inf,np.inf,(29,),np.float32),
             spaces.Box(-1,1,(4,),np.float32),lambda _:1e-4,
@@ -164,7 +164,7 @@ class VisualPolicyTests(unittest.TestCase):
     def test_neural_zero_error_response_holds_the_issued_reference(self):
         import torch
         from gymnasium import spaces
-        from realman_rl_simtoreal.rl.vision_policy import VisualReachGraspPPOPolicy
+        from realman_rl_simtoreal.rl.policies.vision import VisualReachGraspPPOPolicy
         policy=VisualReachGraspPPOPolicy(spaces.Box(-np.inf,np.inf,(29,),np.float32),
             spaces.Box(-1,1,(4,),np.float32),lambda _:1e-4,
             features_extractor_kwargs=dict(source_home=[.2,0,.5],observation_anchor=[.1,0,.35]))
@@ -178,8 +178,8 @@ class VisualPolicyTests(unittest.TestCase):
 class VisualPhysicsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from realman_rl_simtoreal.tasks.grasp.tabletop_cartesian import CartesianTabletopConfig
-        from realman_rl_simtoreal.envs.factory import make_tabletop_cartesian_env
+        from realman_rl_simtoreal.tasks.grasp.config import CartesianTabletopConfig
+        from realman_rl_simtoreal.tasks.factory import make_tabletop_cartesian_env
         cls.env=make_tabletop_cartesian_env(CartesianTabletopConfig(observation_source='rgbd_hsv',cache_startup=True,
             jaw_control='delta',jaw_delta_scale=.0005))
         cls.env.reset(seed=990100)
@@ -229,7 +229,7 @@ class VisualPhysicsTests(unittest.TestCase):
         self.assertTrue(np.isfinite(obs).all())
 
     def test_privileged_success_cannot_end_visual_execution(self):
-        from realman_rl_simtoreal.envs.grasp.tabletop_cartesian_env import TabletopCartesianEnv
+        from realman_rl_simtoreal.tasks.grasp.env import TabletopCartesianEnv
         info=copy.deepcopy(self.info);info.update(is_success=True,termination_reason='success')
         self.env._stable_ticks=self.env._required_ticks
         self.env._visual_hold=2.
@@ -239,7 +239,7 @@ class VisualPhysicsTests(unittest.TestCase):
         self.assertIsNone(result['termination_reason']);self.assertLess(reward,100.)
 
     def test_camera_completion_is_audited_without_oracle_continuation(self):
-        from realman_rl_simtoreal.envs.grasp.tabletop_cartesian_env import TabletopCartesianEnv
+        from realman_rl_simtoreal.tasks.grasp.env import TabletopCartesianEnv
         self.env._stable_ticks=0;self.env._visual_hold=3.
         info=copy.deepcopy(self.info)
         with patch.object(TabletopCartesianEnv,'step',return_value=(self.obs,0.,False,False,info)):

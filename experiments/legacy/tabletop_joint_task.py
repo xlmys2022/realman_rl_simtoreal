@@ -87,7 +87,7 @@ def shaped_reward(previous,info,terminated,config,reward=REWARD,*,action=None,ac
         terms['action_target']=-reward['action_target_weight']*float(error@error)
         if (not action_info['bilateral_contact'] and
                 (not action_info.get('approach_complete',True) or action_info['grasp_distance_m']>.03)):
-            from realman_rl_simtoreal.robot.gripper import MAX_WIDTH
+            from realman_rl_simtoreal.robot.model.gripper import MAX_WIDTH
             open_action=2*config['initial_width']/MAX_WIDTH-1
             terms['far_jaw_action']=-reward.get('far_jaw_action_weight',0)*(float(action[6])-open_action)**2
     terms={k:float(v*reward['scale']) for k,v in terms.items()}
