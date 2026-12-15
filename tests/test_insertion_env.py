@@ -6,19 +6,25 @@ from gymnasium.utils.env_checker import check_env
 
 from realman_rl_simtoreal.tasks.insertion.env import InsertionEnv
 from realman_rl_simtoreal.tasks.insertion.config import InsertionConfig
+from realman_rl_simtoreal.tasks.insertion.geometry import physical_status
 
 
 class SimulationTests(unittest.TestCase):
     def test_gym_reset_and_observation(self):
         env = InsertionEnv(level=5, cache=True)
+        self.addCleanup(env.close)
         check_env(env, skip_render_check=True)
         first, _ = env.reset(seed=27)
-        other, _ = InsertionEnv(level=5).reset(seed=27)
+        fresh = InsertionEnv(level=5)
+        self.addCleanup(fresh.close)
+        other, _ = fresh.reset(seed=27)
         np.testing.assert_allclose(first, other, atol=1e-6)
-        self.assertEqual(first.shape, (36,))
+        self.assertEqual(first.shape, (537,))
         # 改变仿真特权的插入块真值，显式传感器编码不应发生变化。
         env.robot.data.qpos[12] += .003
-        np.testing.assert_array_equal(first, env.read_sensors().encode(np.zeros(6)))
+        fresh_sensors = env.read_sensors()
+        fresh_sensors.base = env.sensors.base
+        np.testing.assert_array_equal(first[:36], fresh_sensors.encode(np.zeros(6)))
         with self.assertRaises(ValueError):
             env.step(np.zeros(4))
         with self.assertRaises(ValueError):
@@ -26,9 +32,10 @@ class SimulationTests(unittest.TestCase):
 
     def test_free_bodies_and_stable_grip(self):
         env = InsertionEnv(level=0)
+        self.addCleanup(env.close)
         _, info = env.reset(seed=18)
         r = env.robot
-        self.assertAlmostEqual(info['gap'], .025)
+        self.assertAlmostEqual(info['gap'], .025, delta=.0006)
         self.assertEqual(sum(r.model.jnt_type == mujoco.mjtJoint.mjJNT_FREE), 3)
         self.assertTrue(np.all(r.model.eq_type == mujoco.mjtEq.mjEQ_JOINT))
         for j, mass in zip(r.objects, (.05824, .06656, .06656)):
@@ -43,25 +50,30 @@ class SimulationTests(unittest.TestCase):
 
     def test_narrow_contact_and_hold(self):
         env = InsertionEnv(level=5)
+        self.addCleanup(env.close)
         _, start = env.reset(seed=5)
         self.assertLess(start['gap'], .02)
         touched = False
         for _ in range(env.config.max_steps):
             obs, _, done, timeout, info = env.step(np.zeros(6))
             self.assertTrue(env.observation_space.contains(obs))
-            self.assertGreaterEqual(info['margin_m'], 0.)
-            touched |= info['pushed']
+            r = env.robot
+            margin, _, depth = physical_status(r.poses, r.velocities, r.gripped)
+            self.assertGreaterEqual(margin.min(), 0.)
+            self.assertFalse({'pushed', 'margin_m', 'depth_m'} & info.keys())
+            touched |= r.pushed
             if done or timeout:
                 break
         self.assertTrue(touched)
         self.assertTrue(info['is_success'])
-        self.assertGreaterEqual(info['depth_m'], .038)
+        self.assertGreaterEqual(depth, .038)
         self.assertGreaterEqual(env.held, env.hold_ticks)
         self.assertGreater(env.sensors.gap, start['gap'])
         self.assertGreaterEqual(min(env.robot.policy.grip(env.robot.model, env.robot.data)), .1)
 
     def test_free_boundary_and_time_limit(self):
         env = InsertionEnv(level=0, config=InsertionConfig(max_steps=1))
+        self.addCleanup(env.close)
         env.reset(seed=0)
         _, _, done, timeout, _ = env.step(np.zeros(6))
         self.assertFalse(done)

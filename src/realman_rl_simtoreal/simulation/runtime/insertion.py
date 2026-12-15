@@ -7,17 +7,39 @@ import numpy as np
 from ...robot.control.kinematics import ToolKinematics
 from ...common.paths import INSERTION_SCENE
 from ...robot.model.gripper import SIGNS, width_to_angle, angle_to_width
+from ...robot.model.realman_config import REALMAN_TABLETOP
+from ...robot.perception.calibration import DEFAULT_CALIBRATION, load_calibration
+from ..devices.camera_geometry import OPTICAL_TO_MUJOCO
+from ..devices.mujoco_rgbd_camera import MujocoRgbdCamera
 from ..devices.mujoco_gripper import Gripper
 from ..physics.insertion_randomization import apply_dynamics, place_peg, rail_scene
 from ..physics.insertion_contact import InsertionContacts
 from ..physics.model import initialize, load_model, require
 
 
+def wrist_scene(scene):
+    """只添加光学坐标系，不添加相机质量、几何体或关节。"""
+    spec = scene if isinstance(scene, mujoco.MjSpec) else mujoco.MjSpec.from_file(str(scene))
+    cfg = REALMAN_TABLETOP
+    calibration = load_calibration(DEFAULT_CALIBRATION)
+    require(calibration.camera_serial == cfg.camera_serial, 'Unexpected wrist camera')
+    pose = calibration.camera_to_flange()
+    quat = np.empty(4)
+    mujoco.mju_mat2Quat(quat, (pose[:3, :3] @ OPTICAL_TO_MUJOCO).ravel())
+    w, h = cfg.camera_width, cfg.camera_height
+    spec.body('link_6').add_camera(
+        name='wrist_rgb', pos=pose[:3, 3], quat=quat, resolution=[w, h],
+        sensor_size=[.0064, .0048], focal_pixel=[cfg.camera_fx_px, cfg.camera_fy_px],
+        principal_pixel=[(w-1)/2-cfg.camera_cx_px, (h-1)/2-cfg.camera_cy_px])
+    return spec
+
+
 class InsertionRuntime:
     def __init__(self, config, start, down):
         self.config = config
         scene = INSERTION_SCENE if config.uncertainty is None else rail_scene(INSERTION_SCENE)
-        self.model, self.joint_ids, self.actuator_ids = load_model(scene, gravity_compensation=True)
+        self.model, self.joint_ids, self.actuator_ids = load_model(wrist_scene(scene), gravity_compensation=True)
+        self.camera = MujocoRgbdCamera(self, depth_unit_m=REALMAN_TABLETOP.depth_unit_m)
         model = self.model
         # IK 和参考预检使用独立的名义模型，不能访问每回合的质量、摩擦或物体真值。
         self.nominal = copy(model)
@@ -62,8 +84,8 @@ class InsertionRuntime:
             for name, sign in SIGNS.items():
                 d.joint(name).qpos[:] = sign * width_to_angle(.03998)
             d.ctrl[-1] = width_to_angle(self.width)
-            if conditions is not None:
-                place_peg(d, conditions.grip_x_z_pitch, self.start, tip_offset)
+            grip = conditions.grip_x_z_pitch if conditions else (0., 0., 0.)
+            place_peg(d, grip, self.start, tip_offset)
             mujoco.mj_forward(model, d)
             self.integrate(self.home, round(.35/self.dt))
             require(not self.failure, f'Pregrasp failed: {self.failure}')

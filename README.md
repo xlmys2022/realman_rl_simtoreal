@@ -35,45 +35,26 @@ python -I -m pip install -r requirements-hardware.txt -r requirements-vendor.txt
 
 ## 自由物块插入
 
-**固定 S5 的不确定接触任务** 保留三物块与六维增量控制，加入左右独立的内芯质量、双支承带摩擦、未知夹持和固定定位偏差。规控和 PPO 共用可测信号。训练、开发诊断、独立评估与适用范围见[分区摩擦插入验证](experiments/validation/INSERTION_UNCERTAINTY_VALIDATION.md)。
+默认使用单次腕部 RGB-D 定位。机器人带着插入块从固定观察位移到入口上方，此后只用本体、六维力觉和交互历史。纯规控和时序 PPO 共用同一份估计、限幅和 IK 预检。需要安装上面的视觉依赖。详见[部分可观测插入与功能诊断](experiments/validation/INSERTION_PARTIAL_OBSERVATION.md)。
 
 ```bash
-export MUJOCO_GL=egl OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
-MODEL=outputs/insertion/uncertainty/contact_2027/final/model.zip
+export MUJOCO_GL=egl OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=1
+MODEL=outputs/insertion/partial/force_4127/final/model.zip
 python -I scripts/diagnostics/validate_insertion.py --uncertainty
-python -I scripts/evaluate/evaluate_ppo_insertion.py --base --seeds 108 122 144 --json /tmp/insertion_guide.json
-python -I scripts/evaluate/evaluate_ppo_insertion.py --model "$MODEL" --level 5 \
-  --seed-start 120000 --episodes 200 --workers 8 --json /tmp/insertion_d4.json
-python -I scripts/demos/render_insertion.py --base --seed 122 --output /tmp/guide_122.gif
-python -I scripts/demos/render_insertion.py --model "$MODEL" --seed 122 --output /tmp/ppo_122.gif
+python -I scripts/evaluate/evaluate_ppo_insertion.py --base --seeds 108 122 144 --trace --json /tmp/guide.json
+python -I scripts/evaluate/evaluate_ppo_insertion.py --model "$MODEL" --seeds 120110 --trace --json /tmp/contact.json
+python -I scripts/demos/render_insertion.py --model "$MODEL" --seed 120110 --output /tmp/contact.gif
+python -I scripts/demos/render_insertion.py --base --observation-mode wrist_hsv --seed 122 --output /tmp/wrist.gif
 ```
 
-使用新的输出目录训练。指定 `--uncertainty 4` 固定 S5 并从 D1 逐级训练到 D4，省略该参数时仍使用原版几何课程。
+在空目录训练。指定 `--uncertainty 4` 固定 S5 并逐级训练至 D4，省略时沿用均匀底面的几何课程。训练、规控和回放默认使用 `initial_only`，可选 `wrist_hsv` 启用间歇视觉和受阻复拍。加载模型时按检查点恢复观测模式。
 
 ```bash
-python -I scripts/train/train_ppo_insertion.py --seed 2027 --uncertainty 4 --timesteps 61440 \
+python -I scripts/train/train_ppo_insertion.py --seed 2027 --uncertainty 4 --timesteps 36864 \
   --n-envs 12 --n-steps 128 --batch-size 128 --run-dir outputs/insertion/my_contact_run
 ```
 
-### 原版几何课程
-
-MuJoCo 从稳定夹持状态开始。传统控制器负责接近、入口对准和受阻退让，六维残差 PPO 叠加位姿修正。无需相机、硬件 SDK 或 Reach/Lift 权重。详见[插入任务、物理验证与独立评估](experiments/validation/INSERTION_VALIDATION.md)。
-
-```bash
-export MUJOCO_GL=egl OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
-python -I scripts/diagnostics/validate_insertion.py
-MODEL=outputs/insertion/residual_2027/final/model.zip
-python -I scripts/demos/render_insertion.py --model "$MODEL" --level 5 --seed 90060 --output /tmp/insertion.gif
-python -I scripts/evaluate/evaluate_ppo_insertion.py --model "$MODEL" --level 5 \
-  --seed-start 90000 --episodes 200 --workers 8 --json /tmp/insertion_eval.json
-```
-
-若本地没有检查点，或需重新训练，可在新目录运行以下命令。评估和回放时将 `MODEL` 改为新目录下的 `final/model.zip`。
-
-```bash
-python -I scripts/train/train_ppo_insertion.py --seed 2027 --timesteps 49152 \
-  --n-envs 8 --n-steps 128 --batch-size 128 --run-dir outputs/insertion/my_run
-```
+当前策略接口为 `insertion_v3`，旧检查点的观测和动作语义不兼容。原有场景及历史记录保留在[几何课程验证](experiments/validation/INSERTION_VALIDATION.md)和[分区摩擦验证](experiments/validation/INSERTION_UNCERTAINTY_VALIDATION.md)。
 
 ## 仿真训练
 

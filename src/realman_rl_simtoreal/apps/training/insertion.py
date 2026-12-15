@@ -10,10 +10,10 @@ from ...common.paths import INSERTION_SCENE
 from ...rl.common.artifacts import cartesian_provenance
 from ...rl.common.env_factory import grasp_training_vector
 from ...rl.algorithms.ppo_grasp import save
-from ...rl.algorithms.ppo_insertion import contract, make_model
+from ...rl.algorithms.ppo_insertion import contract, load, make_model
 from ...tasks.insertion.config import InsertionConfig
 from ...tasks.insertion.geometry import LEVELS
-from ...common.artifacts import append_json, empty_directory, dependency_versions, write_json
+from ...common.artifacts import append_json, empty_directory, dependency_versions, file_sha256, write_json
 
 
 class Curriculum(BaseCallback):
@@ -24,7 +24,7 @@ class Curriculum(BaseCallback):
         target = config['environment']['uncertainty']
         self.contact = target is not None
         self.limit = target if self.contact else len(LEVELS)-1
-        self.level = min(1, self.limit)
+        self.level = self.limit if config.get('parent') else min(1, self.limit)
         self.outcomes = Counter()
         self.total = Counter()
         self.start = perf_counter()
@@ -39,7 +39,7 @@ class Curriculum(BaseCallback):
 
     def _on_rollout_start(self):
         # SB3 的 rollout_end 在优化前触发，故在下一批采样开始前保存已完成更新的模型。
-        if not self.num_timesteps:
+        if not self.n_calls:
             return
         self.record()
         if self.num_timesteps % self.config['checkpoint_interval'] == 0:
@@ -66,29 +66,44 @@ class Curriculum(BaseCallback):
 
 def train(args):
     torch.set_num_threads(1)
+    settings = InsertionConfig(uncertainty=args.uncertainty, observation_mode=args.observation_mode,
+                               history_steps=args.history_steps)
+    parent = None
+    if args.init_model:
+        model, saved = load(args.init_model)
+        if (saved['contract'] != contract(settings) or model.n_envs != args.n_envs
+                or model.n_steps != args.n_steps or model.batch_size != args.batch_size):
+            raise ValueError('Initial policy contract, vector size or PPO batch settings differ')
+        parent = dict(sha256=file_sha256(args.init_model), timesteps=model.num_timesteps)
     folder = empty_directory(args.run_dir)
-    settings = InsertionConfig(uncertainty=args.uncertainty)
 
     def make_env():
         if args.uncertainty is None:
-            return InsertionEnv(cache=True)
+            return InsertionEnv(level=len(LEVELS)-1 if parent else 1, cache=True, config=settings)
         env = InsertionEnv(level=5, config=settings, focus_contact=True)
-        env.set_difficulty(min(1, args.uncertainty))
+        if not parent:
+            env.set_difficulty(min(1, args.uncertainty))
         return env
 
     vector = grasp_training_vector(make_env, args.n_envs, args.seed)
     try:
         # 分区摩擦下随机抖动容易打断窄缝接触，降低初始探索方差，不限制残差满幅。
-        exploration = .11 if args.uncertainty is None else .075
-        model = make_model(vector, args.seed, args.n_steps, args.batch_size, exploration=exploration)
-        config = dict(contract=contract(args.uncertainty), seed=args.seed, n_envs=args.n_envs, steps=args.n_steps,
-                      batch_size=args.batch_size, timesteps=args.timesteps, exploration=exploration,
+        exploration = .11 if args.uncertainty is None else .105
+        if parent:
+            model.set_env(vector)
+            model.set_random_seed(args.seed)
+            exploration = float(model.policy.log_std.detach().exp().mean())
+        else:
+            model = make_model(vector, args.seed, args.n_steps, args.batch_size, exploration=exploration,
+                               history_steps=settings.history_steps)
+        config = dict(contract=contract(settings), seed=args.seed, n_envs=args.n_envs, steps=args.n_steps,
+                      parent=parent, batch_size=args.batch_size, timesteps=args.timesteps, exploration=exploration,
                       checkpoint_interval=args.n_envs*args.n_steps*4, levels=LEVELS,
                       environment=asdict(settings), focus_contact=args.uncertainty is not None,
-                      versions=dependency_versions(['torch', 'mujoco', 'numpy', 'stable-baselines3']))
+                      versions=dependency_versions(['torch', 'mujoco', 'numpy', 'stable-baselines3', 'opencv-python-headless']))
         write_json(folder/'sources.json', cartesian_provenance(scene=INSERTION_SCENE))
         callback = Curriculum(folder, config)
-        model.learn(total_timesteps=args.timesteps, callback=callback)
+        model.learn(total_timesteps=args.timesteps, callback=callback, reset_num_timesteps=not parent)
         callback.record()
         save(model, folder/'final', config)
     finally:

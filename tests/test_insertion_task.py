@@ -8,7 +8,7 @@ from realman_rl_simtoreal.tasks.insertion.config import CENTER, TABLE
 from realman_rl_simtoreal.tasks.insertion.geometry import (
     LEVELS, boundary_margin, matrices, physical_status, sample_sides,
 )
-from realman_rl_simtoreal.tasks.insertion.policy_io import decode
+from realman_rl_simtoreal.tasks.insertion.policy_io import Sensors, decode
 
 
 class TaskTests(unittest.TestCase):
@@ -57,10 +57,16 @@ class TaskTests(unittest.TestCase):
         self.assertLess(free[2], 0.)
         self.assertGreaterEqual(loaded[2], 0.)
         offset = np.array([0., 0., -.044])
-        delta, turn = combine(free, decode(np.ones(6), .025), offset)
-        self.assertTrue((turn > 0.).all())
+        s = Sensors(np.array([.35, 0., TABLE+.069]), np.diag([1., -1., -1.]),
+                    args[0], .04, np.zeros(6), np.array([[.3175, 0., .77], [.3825, 0., .77]]),
+                    np.stack([np.eye(3)]*2))
+        correction = decode(np.ones(6), s)
+        delta, turn = combine(free, correction, offset)
+        self.assertTrue((turn[1:] > 0.).all())
+        s.wrench[0] = .5
+        self.assertLess(decode(np.ones(6), s)[0], correction[0])
         tip_change = delta+rotation_matrix(turn)@offset-offset
-        self.assertTrue((tip_change > 0.).all())
+        np.testing.assert_allclose(tip_change, free[:3]+correction[:3])
 
 
 if __name__ == '__main__':

@@ -10,8 +10,9 @@ from gymnasium.utils.env_checker import check_env
 
 from realman_rl_simtoreal.tasks.insertion.config import InsertionConfig, TABLE, TIP_OFFSET
 from realman_rl_simtoreal.tasks.insertion.env import InsertionEnv
-from realman_rl_simtoreal.tasks.insertion.policy_io import ContactHistory, SCALE, decode
+from realman_rl_simtoreal.tasks.insertion.policy_io import ContactHistory, ACTION_SCALE, decode
 from realman_rl_simtoreal.tasks.insertion.uncertainty import Conditions
+from realman_rl_simtoreal.tasks.insertion.geometry import physical_status
 
 
 class UncertaintyTests(unittest.TestCase):
@@ -23,11 +24,11 @@ class UncertaintyTests(unittest.TestCase):
         e = self.env
         check_env(e, skip_render_check=True)
         obs, _ = e.reset(seed=108)
-        self.assertEqual(obs.shape, (76,))
+        self.assertEqual(obs.shape, (537,))
         initial = e.initial.copy()
         hidden = e.conditions
         obs2, *_ = e.step(np.zeros(6))
-        np.testing.assert_array_equal(obs2[-30:-24], obs[15:21])
+        np.testing.assert_array_equal(obs2[-60:-54], obs[15:21])
         e.set_difficulty(1)
         self.assertEqual(e.difficulty, 4)
         e.reset(seed=108)
@@ -87,21 +88,26 @@ class UncertaintyTests(unittest.TestCase):
         r.model.body_mass[e.side_ids] = .09
         mujoco.mj_forward(r.model, r.data)
         self.assertTrue((r.policy.types(r.data) == 0).any())
-        self.assertEqual(r.reference_is_safe(r.home), (True, None))
+        self.assertEqual(r.reference_is_safe(r.get_joint_state()['reference_rad']), (True, None))
         np.testing.assert_array_equal(r._probe.qpos[19:22], measured.centers[0])
-        np.testing.assert_array_equal(ContactHistory(measured).observe(measured, np.zeros(6)), obs)
+        sensors = e.read_sensors()
+        np.testing.assert_array_equal(sensors.centers, measured.centers)
+        np.testing.assert_array_equal(sensors.rotations, measured.rotations)
+        rebuilt = ContactHistory(sensors, e.config.history_steps).observe(
+            sensors, np.zeros(6), e.estimate, r.data.time, e.accepted, e.servo.last_fraction)
+        np.testing.assert_array_equal(rebuilt, obs)
         changed, changed_fraction = candidate()
         np.testing.assert_allclose(changed, target, atol=1e-12, rtol=0)
         self.assertEqual(changed_fraction, fraction)
         # 只有测量也发生变化时，预检才应拒绝参考。真实接触仍由推进后的监督终止。
         measured.centers[0] = r.data.qpos[19:22]
         r.update_probe(measured, TIP_OFFSET-.035)
-        self.assertEqual(r.reference_is_safe(r.home), (False, 'robot_collision'))
-        r.integrate(r.home, 1)
+        self.assertEqual(r.reference_is_safe(r.get_joint_state()['reference_rad']), (False, 'robot_collision'))
+        r.integrate(r.get_joint_state()['reference_rad'], 1)
         self.assertIsNotNone(r.failure)
 
     def test_guide_can_finish_sticky_contact_and_near_edge_without_rl(self):
-        for seed in (108, 122):
+        for seed in (108, 122, 144, 130238, 120110):
             self.env.reset(seed=seed)
             with self.subTest(seed=seed):
                 for _ in range(self.env.config.max_steps):
@@ -116,8 +122,13 @@ class UncertaintyTests(unittest.TestCase):
         e = self.env
         e.set_level(0)
         self.assertLessEqual(e.config.workspace_low[2], TABLE+TIP_OFFSET-.001)
-        np.testing.assert_allclose(decode(np.ones(6), 0., True), SCALE)
-        np.testing.assert_allclose(decode(-np.ones(6), .0001, True), -SCALE)
+        e.reset(seed=8)
+        s = e.sensors
+        s.tip[2] = .0001
+        for sign in (-1, 1):
+            full = decode(np.full(6, sign), s)
+            self.assertAlmostEqual(full[2], sign*ACTION_SCALE[2])
+            self.assertAlmostEqual(full[5], sign*ACTION_SCALE[4])
         for signs in product((-1, 1), repeat=3):
             grip = tuple(np.array(signs)*[.00045, .00075, np.deg2rad(.65)])
             with self.subTest(grip=grip), patch('realman_rl_simtoreal.tasks.insertion.env.sample_conditions',
@@ -129,7 +140,9 @@ class UncertaintyTests(unittest.TestCase):
                     if done or timeout:
                         break
                 self.assertEqual(info['termination_reason'], 'success')
-                self.assertGreaterEqual(info['depth_m'], .038)
+                r = e.robot
+                _, _, depth = physical_status(r.poses, r.velocities, r.gripped)
+                self.assertGreaterEqual(depth, .038)
 
     def test_true_boundary_is_supervised_even_when_measurement_looks_safe(self):
         e = self.env

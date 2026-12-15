@@ -6,11 +6,33 @@ import numpy as np
 import mujoco
 
 from realman_rl_simtoreal.tasks.insertion.env import InsertionEnv
+from realman_rl_simtoreal.robot.perception.insertion import locate_sides
 from realman_rl_simtoreal.simulation.physics.model import require
-from realman_rl_simtoreal.tasks.insertion.config import BLOCK, DENSITY, PEG, TIP_OFFSET, InsertionConfig
+from realman_rl_simtoreal.tasks.insertion.config import BLOCK, DENSITY, PEG, TABLE, TIP_OFFSET, InsertionConfig
 from realman_rl_simtoreal.tasks.insertion.uncertainty import Conditions
 from realman_rl_simtoreal.tasks.insertion.geometry import boundary_margin, matrices
 from realman_rl_simtoreal.common.artifacts import write_json
+
+
+def check_visibility():
+    """单独核对两处视野。第二帧只用于离线诊断，不交给环境。"""
+    env = InsertionEnv(level=5, config=InsertionConfig(uncertainty=4))
+    try:
+        env.reset(seed=108)
+        camera = env.robot.camera
+        origin, axes = camera.base_pose()
+        top = TABLE+BLOCK[2]-origin[2]
+        initial = locate_sides(camera.frame, BLOCK[0], top)
+        handoff = locate_sides(camera.capture(), BLOCK[0], top)
+        require(all(initial) and env.estimate.captures == 1, 'Invalid initial RGB-D capture')
+        centers = np.array([origin + axes @ m[0] for m in initial])
+        return dict(seed=108, approach_s=env.approach_steps*env.config.control_period,
+                    raw_xy_error_mm=(1000*(centers[:, :2]-env.initial[:, :2])).tolist(),
+                    raw_yaw_error_deg=np.rad2deg([m[1]-a[2] for m, a in zip(initial, env.initial)]).tolist(),
+                    handoff_visible=[m is not None for m in handoff],
+                    controller_frames=env.estimate.captures)
+    finally:
+        env.close()
 
 
 def check():
@@ -100,6 +122,7 @@ if __name__ == '__main__':
     parser.add_argument('--uncertainty', action='store_true', help='同时检查夹持极值与支承带')
     args = parser.parse_args()
     result = check()
+    result['vision'] = check_visibility()
     if args.uncertainty:
         result['uncertainty'] = check_uncertainty()
     if args.json:

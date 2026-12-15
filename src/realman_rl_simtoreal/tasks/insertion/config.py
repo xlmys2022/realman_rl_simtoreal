@@ -26,9 +26,14 @@ class InsertionConfig:
     workspace_high: tuple = (.395, .04, TABLE + .135)
     hold_seconds: float = .5
     max_steps: int = 160
-    uncertainty: int | None = None  # None 保留 v1，0～4 使用新观测与控制。
+    uncertainty: int | None = None  # None 使用原版几何和均匀底面。
+    observation_mode: str = 'initial_only'
+    history_steps: int = 16
 
     def __post_init__(self):
+        if (self.observation_mode not in ('initial_only', 'wrist_hsv')
+                or not isinstance(self.history_steps, int) or self.history_steps < 4):
+            raise ValueError('Invalid insertion observation settings')
         if self.uncertainty is not None:
             if self.uncertainty not in range(5):
                 raise ValueError('Unknown uncertainty level')
@@ -37,3 +42,8 @@ class InsertionConfig:
                 object.__setattr__(self, 'workspace_low', (*self.workspace_low[:2], TABLE+TIP_OFFSET-.0015))
         if self.max_steps < 1 or not self.hold_seconds >= self.physics_timestep > 0:
             raise ValueError('Invalid insertion duration')
+
+
+# 观察位和接触阶段起点均与物块布局无关。插入块在原起点遮住左侧顶面。
+OBSERVATION_TCP = (.306, -.039, .876)
+INSERTION_TCP = (*CENTER, TABLE+TIP_OFFSET+START_HEIGHT)

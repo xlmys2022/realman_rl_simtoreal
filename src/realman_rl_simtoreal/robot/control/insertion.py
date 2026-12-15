@@ -6,10 +6,16 @@ from .kinematics import rotation_matrix, rotation_vector
 class ContactGuide:
     """仅使用本体、腕力与估计的物块几何。每个控制周期更新一次。"""
 
-    def __init__(self, projected, margins):
+    def __init__(self, projected, margins, yaw_relief):
         # 优先拨向剩余空间大的侧块，兼顾旋转时短边越界的风险。
         score = projected.min(axis=1)+.15*projected[:, 0]+.5*margins
         self.direction = 1 if score[1] >= score[0] else -1
+        # 两块都贴近边界时，优先让偏航较大的块旋向通道方向以减小横向包络。
+        # 若长边方向不足以容纳预计行程，则沿用原剩余空间评分。
+        side = int(np.argmax(yaw_relief))
+        if (margins.max() < .0011 and margins[side] > 0 and projected[side, 0] > 0
+                and margins[side]+yaw_relief[side] > margins.max()):
+            self.direction = 2*side-1
         self.last_margin = margins
         self.last_gap = None
         self.push = False
@@ -20,9 +26,17 @@ class ContactGuide:
         self.stalled = 0
         self.retry = False
         self.retract = False
+        self.blocked_steps = 0
+        self.edge_loads = 0
+        self.last_height = None
 
     def update(self, s, margins):
         h = s.tip[2]
+        # 推拨位移只是估计。回正后以低速试插的轴向载荷与实际下降量复核。
+        blocked = (self.opened and .038 < h < .0415 and s.wrench[2] > .28
+                   and self.last_height is not None and self.last_height-h < .0001)
+        self.last_height = h
+        self.blocked_steps = self.blocked_steps+1 if blocked else max(0, self.blocked_steps-1)
         i = int(self.direction > 0)
         closing = self.last_margin[i]-margins[i]
         self.last_margin = margins
@@ -33,9 +47,18 @@ class ContactGuide:
         stuck = (s.gap-self.initial_gap > .0005 and abs(s.wrench[0]) > .38
                  and s.gap-self.last_gap < .00012)
         self.last_gap = s.gap
-        self.opened |= s.gap >= .0215 or h < .037 or (
+        # 长距离推拨后航向和滑移误差会累积，达到试插宽度即先回正试探。
+        long_push = self.push and s.gap-self.initial_gap > .008 and s.gap >= .0206
+        self.opened |= long_push or s.gap >= .0215 or h < .037 or (
             (risk or self.stalled >= 8) and s.gap >= .02045)
-        self.push = not self.opened and (h < .04045 or self.push and h < .0412)
+        # 未知夹持高度可能让低边已触顶而名义高度始终略高于进入阈值。
+        # 同一入口高度带内反复承载后转入限速横拨，抬离时清空计数。
+        if not (self.push or self.opened or self.retract) and .04045 <= h < .0412:
+            self.edge_loads += int(s.wrench[2] > .28)
+        else:
+            self.edge_loads = 0
+        self.push = not self.opened and (h < .04045 or self.edge_loads >= 3
+                                         or self.push and h < .0412)
         if s.gap > self.best_gap+.0002:
             self.best_gap = s.gap
             self.stalled = 0
@@ -57,6 +80,10 @@ class ContactGuide:
         if self.opened and .038 < h < .041 and s.wrench[2] > .35:
             self.trim = np.clip(self.trim+np.clip(.035*self.moment, -.00032, .00032),
                                 -.0018, .0018)
+        if self.blocked_steps >= 6:
+            # 估计已打开但仍顶住时，先卸载，再按当前力矩修正后的中心试插。
+            self.blocked_steps = 0
+            return np.array([0., 0., .0008, 0., 0., 0.])
         return guidance(s.tip, s.rotation, s.center, s.axis, s.gap, s.wrench[2],
                         s.reference-s.tcp, self)
 

@@ -8,12 +8,13 @@ def evaluate(args, seeds):
     from realman_rl_simtoreal.evaluation.insertion import evaluate_batch
     from realman_rl_simtoreal.tasks.insertion.config import InsertionConfig
     if args.base:
-        model, config = None, InsertionConfig(uncertainty=args.uncertainty)
+        model, config = None, InsertionConfig(uncertainty=args.uncertainty,
+                                              observation_mode=args.observation_mode or 'initial_only')
     else:
         from realman_rl_simtoreal.rl.algorithms.ppo_insertion import load
         model, saved = load(args.model)
         config = InsertionConfig(**saved['environment'])
-    return evaluate_batch(model, config, args.level, seeds)
+    return evaluate_batch(model, config, args.level, seeds, trace=args.trace)
 
 
 if __name__ == '__main__':
@@ -22,6 +23,8 @@ if __name__ == '__main__':
     mode.add_argument('--model', type=Path)
     mode.add_argument('--base', action='store_true', help='同接口零残差规控诊断')
     parser.add_argument('--uncertainty', type=int, choices=range(5), help='仅用于 --base，缺省为 4')
+    parser.add_argument('--observation-mode', choices=('initial_only', 'wrist_hsv'), help='仅用于 --base')
+    parser.add_argument('--trace', action='store_true', help='保存逐周期指令、传感器、估计与物理核验')
     parser.add_argument('--seeds', type=int, nargs='+', help='按指定场景复测，代替连续种子')
     parser.add_argument('--level', type=int, choices=range(6), default=5)
     parser.add_argument('--seed-start', type=int, default=90000)
@@ -35,7 +38,7 @@ if __name__ == '__main__':
     from realman_rl_simtoreal.common.artifacts import write_json, file_sha256
     if args.base and args.uncertainty is None:
         args.uncertainty = 4
-    if args.model and args.uncertainty is not None:
+    if args.model and (args.uncertainty is not None or args.observation_mode):
         parser.error('Model evaluation uses the saved environment')
     seeds = args.seeds or list(range(args.seed_start, args.seed_start+args.episodes))
     if min(seeds) < 0 or len(set(seeds)) != len(seeds):

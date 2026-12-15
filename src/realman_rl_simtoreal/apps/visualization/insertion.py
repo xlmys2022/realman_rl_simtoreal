@@ -24,7 +24,7 @@ def render(args):
         model, saved = load(args.model)
         config = InsertionConfig(**saved['environment'])
     else:
-        model, config = None, InsertionConfig(uncertainty=4)
+        model, config = None, InsertionConfig(uncertainty=4, observation_mode=args.observation_mode or 'initial_only')
     env = InsertionEnv(level=args.level, config=config)
     close = camera([.35, 0., .801], .2, 78, -19)
     wide = camera([.185, 0., 1.04], 1.10, 125, -22)
@@ -46,14 +46,14 @@ def render(args):
                 renderer.update_scene(e.robot.data, camera=view)
                 frame.paste(Image.fromarray(renderer.render()), xy)
             draw = ImageDraw.Draw(frame)
-            mode = 'Residual PPO' if model else 'Contact guide'
-            level = f'S{e.level}' + (f'  D{e.difficulty}' if e.history else '')
+            mode = 'Temporal PPO' if model else 'Contact guide'
+            level = f'S{e.level}' + (f'  D{e.difficulty}' if e.difficulty is not None else '')
             draw.text((20, 16), f'RML63II-6FB    /    {mode}', font=title, fill=white)
             draw.text((932, 30), f'{level}     SEED  {args.seed}      {e.steps*e.config.control_period:.2f} s',
                       anchor='rm', font=body, fill=muted)
             status = ('HOLD' if e.held else 'CONTACT' if info and info['pushed']
                       else 'INSERT' if e.sensors.tip[2] < .04 else 'ALIGN')
-            if e.history and not e.history.guide.opened:
+            if not e.history.guide.opened:
                 guide = e.history.guide
                 if guide.retract:
                     status = 'UNLOAD'
@@ -70,9 +70,13 @@ def render(args):
                 draw.text((32, 92), f'Edge margin   {margin:+.3f} mm', anchor='lm',
                           font=small, fill='#ff9d72' if margin < 0 else white)
                 draw.rounded_rectangle((20, 118, 240, 178), radius=6, fill=background)
-                draw.text((32, 135), 'PPO residual' if model else 'Guide only', font=small, anchor='lm', fill=muted)
+                draw.text((32, 135), 'PPO correction' if model else 'Guide only', font=small, anchor='lm', fill=muted)
                 value = f'{info["residual_mm"]:.3f} mm   {info["residual_deg"]:.3f}°'
                 draw.text((32, 159), value, font=small, anchor='lm', fill=white)
+            frame.paste(Image.fromarray(e.robot.camera.frame.rgb).resize((176, 132)), (20, 346))
+            draw.rectangle((20, 478, 195, 507), fill=background)
+            label = 'Initial RGB-D' if config.observation_mode == 'initial_only' else 'Last wrist frame'
+            draw.text((108, 493), label, font=small, anchor='mm', fill=mint)
             rows = [('Gap est. / true', f'{1000*e.sensors.gap:.2f} / {1000*actual_gap(e):.2f} mm'),
                     ('Insertion depth', f'{max(0., 1000*info["depth_m"]) if info else 0.:.2f} mm'),
                     ('Wrist load', f'{info["force_n"] if info else 0.:.2f} N'),

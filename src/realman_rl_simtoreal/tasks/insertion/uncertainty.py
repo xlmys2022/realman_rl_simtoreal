@@ -15,7 +15,7 @@ class Conditions:
     rail_delta: tuple = (0., 0.)
 
     def measure(self, centers, rotations):
-        """固定偏差只施加一次，同一读数供基础控制器、策略和参考预检使用。"""
+        """只对每次新视觉测量施加一次回合固定偏差，不在历史估计上重复叠加。"""
         for i, (x, y, yaw) in enumerate(self.bias_xy_yaw):
             centers[i, :2] += (x, y)
             rotations[i] = rotation_matrix(np.array([0., 0., yaw])) @ rotations[i]

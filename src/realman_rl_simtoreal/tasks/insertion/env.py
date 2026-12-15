@@ -1,17 +1,21 @@
-"""真实接触预夹持、传统规控与六维残差位姿动作。"""
+"""从腕部初始观察位开始的部分可观测插入任务。"""
+from dataclasses import replace
+
 import gymnasium as gym
 from gymnasium import spaces
 import numpy as np
 
 from ...robot.control.insertion import combine
+from ...robot.control.kinematics import rotation_vector
 from ...simulation.motion.cartesian_controller import CartesianController
 from ...simulation.runtime.insertion import InsertionRuntime
 from .config import (
-    CENTER, DOWN, PEG, START_HEIGHT, TABLE, TIP_OFFSET, InsertionConfig,
+    DOWN, PEG, INSERTION_TCP, OBSERVATION_TCP, TIP_OFFSET, InsertionConfig,
 )
 from .geometry import LEVELS, physical_status, sample_sides
-from .policy_io import CONTACT_FIELDS, FIELDS, ContactHistory, Sensors, decode
-from .reward import reward
+from .policy_io import ACTIONS, ContactHistory, Sensors, decode, fields
+from .observation import SlotEstimate
+from .reward import reward, potential
 from .uncertainty import sample_conditions
 
 
@@ -22,10 +26,10 @@ class InsertionEnv(gym.Env):
         self.focus_contact = focus_contact
         self.next_difficulty = self.config.uncertainty
         self.set_level(level)
-        self.robot = InsertionRuntime(self.config, (*CENTER, TABLE+TIP_OFFSET+START_HEIGHT), DOWN)
-        self.action_space = spaces.Box(-1., 1., (6,), dtype=np.float32)
-        fields = FIELDS if self.next_difficulty is None else CONTACT_FIELDS
-        self.observation_space = spaces.Box(-3., 3., (sum(n for _, n in fields),), dtype=np.float32)
+        self.robot = InsertionRuntime(self.config, OBSERVATION_TCP, DOWN)
+        self.action_space = spaces.Box(-1., 1., (len(ACTIONS),), dtype=np.float32)
+        spec = fields(self.config.history_steps)
+        self.observation_space = spaces.Box(-3., 3., (sum(n for _, n in spec),), dtype=np.float32)
         self.hold_ticks = round(self.config.hold_seconds/self.robot.dt)
 
     def set_level(self, level):
@@ -38,20 +42,33 @@ class InsertionEnv(gym.Env):
             raise ValueError('Invalid difficulty')
         self.next_difficulty = difficulty
 
+    def close(self):
+        self.robot.camera.close()
+
+    def _capture(self):
+        camera = self.robot.camera
+        return camera.capture(), camera.base_pose(), self.conditions.measure if self.conditions else None
+
     def read_sensors(self):
         r = self.robot
         tcp, tool = r.tcp_pose()
-        ids = self.side_ids
-        # 坐标系随腕部转动，扣除初始静载的重力分量，工具 +Z 向下。
         tare = tool.T @ DOWN @ r.tare[:3]
         wrench = r.wrench - np.r_[tare, r.tare[3:]]
-        centers = r.data.xpos[ids].copy()
-        rotations = r.data.xmat[ids].reshape(2, 3, 3).copy()
-        if self.conditions:
-            self.conditions.measure(centers, rotations)
-        measured = Sensors(tcp, tool, self.servo.reference, r.gripper.get_width(), wrench, centers, rotations)
-        r.update_probe(measured, TIP_OFFSET-PEG[2]/2)
-        return measured
+        return Sensors(tcp, tool, self.servo.reference.copy(), r.gripper.get_width(), wrench,
+                       self.estimate.centers.copy(), self.estimate.rotations.copy())
+
+    def _approach(self):
+        """单次观察后实际执行无接触的固定移位，保留原插入阶段时间预算。"""
+        r = self.robot
+        r.update_probe(self.read_sensors(), TIP_OFFSET-PEG[2]/2)
+        for step in range(1, 81):
+            self.servo.execute(INSERTION_TCP-self.servo.reference, r.width)
+            if r.failure or not r.gripped.all() or r.pushed:
+                raise RuntimeError('Unstable observation approach')
+            if np.linalg.norm(r.tcp_pose()[0]-INSERTION_TCP) < .0004:
+                self.approach_steps = step
+                return
+        raise RuntimeError('Observation approach timed out')
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
@@ -74,30 +91,47 @@ class InsertionEnv(gym.Env):
         tcp, tool = r.tcp_pose()
         self._grasp = tool.T @ (r.data.qpos[12:15]-tcp)
         self.servo = CartesianController(r, r.tcp_pose()[1])
+        self.estimate = SlotEstimate(*self._capture())
+        self._approach()
+        self.estimate.visible[:] = False
         self.sensors = self.read_sensors()
+        r.update_probe(self.sensors, TIP_OFFSET-PEG[2]/2)
+        self._score = potential(r.poses[-1])
         self.steps = self.held = self.lost = 0
         self.done = False
-        self.previous = np.zeros(6)
-        self.history = ContactHistory(self.sensors) if self.conditions else None
+        self.previous = np.zeros(len(ACTIONS))
+        self.accepted = np.zeros(6)
+        self.history = ContactHistory(self.sensors, self.config.history_steps,
+                                      wrist=self.config.observation_mode == 'wrist_hsv')
         return self._observation(), dict(level=self.level, gap=self.sensors.gap)
 
     def _observation(self):
-        if self.history:
-            return self.history.observe(self.sensors, self.previous)
-        return self.sensors.encode(self.previous)
+        return self.history.observe(self.sensors, self.previous, self.estimate,
+                                    self.robot.data.time, self.accepted, self.servo.last_fraction)
 
     def step(self, action):
         if self.done:
             raise RuntimeError('Call reset after episode')
-        if np.shape(action) != (6,) or not np.isfinite(action).all():
-            raise ValueError('Expected six finite residuals')
+        if np.shape(action) != self.action_space.shape or not np.isfinite(action).all():
+            raise ValueError('Expected finite insertion actions')
         action = np.clip(np.asarray(action, dtype=float), -1., 1.)
         before, r = self.sensors, self.robot
-        delta, turn = combine(before.base, decode(action, before.tip[2], self.history is not None), before.offset)
+        self.correction = decode(action, before) if not self.history.look else np.zeros(6)
+        delta, turn = combine(before.base, self.correction, before.offset)
+        orientation = self.servo.orientation.copy()
         self.servo.execute(delta, r.width, delta_rotation=turn)
-        self.sensors = self.read_sensors()
+        self.accepted = np.r_[self.servo.reference-before.reference,
+                              rotation_vector(self.servo.orientation, orientation)]
         self.steps += 1
-        margin, valid, depth = physical_status(r.poses, r.velocities, r.gripped)
+        current = self.read_sensors()
+        self.estimate.propagate(before, current, self.history.guide)
+        if self.history.wrist and self.steps % 4 == 0:
+            self.estimate.observe(*self._capture())
+        # 估计和控制消费同一份本体与力觉采样，避免同周期重复读取。
+        self.sensors = replace(current, centers=self.estimate.centers.copy(),
+                               rotations=self.estimate.rotations.copy())
+        r.update_probe(self.sensors, TIP_OFFSET-PEG[2]/2)
+        margin, valid, _ = physical_status(r.poses, r.velocities, r.gripped)
         # 任一物理步越界都判失败，稳定保持从最近一个不合格物理步之后重新累计。
         invalid = np.flatnonzero(~valid)
         self.held = len(valid)-1-invalid[-1] if invalid.size else self.held+len(valid)
@@ -117,11 +151,12 @@ class InsertionEnv(gym.Env):
         elif not reason and self.steps >= self.config.max_steps:
             reason = 'time_limit'
         self.done = bool(reason)
-        value = reward(before, self.sensors, margin.min(), action, self.previous, reason)
+        score = potential(r.poses[-1])
+        value = reward(score-self._score, self.sensors.wrench, margin.min(), action, self.previous, reason)
+        self._score = score
         self.previous = action
         info = dict(is_success=reason == 'success', termination_reason=reason, level=self.level,
-                    depth_m=float(depth), margin_m=float(margin.min()), pushed=r.pushed,
                     force_n=float(np.linalg.norm(self.sensors.wrench[:3])), ik_fraction=self.servo.last_fraction)
-        if self.history:
+        if self.difficulty is not None:
             info['difficulty'] = self.difficulty
         return self._observation(), value, self.done and reason != 'time_limit', reason == 'time_limit', info
