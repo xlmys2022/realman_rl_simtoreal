@@ -1,0 +1,207 @@
+{
+  "schema": 1,
+  "started_at_utc": "2026-12-01T12:37:12.299825+00:00",
+  "status": "ppo_preflight_complete",
+  "stages": [
+    {
+      "stage": "configuration",
+      "monotonic_s": 23053.063675559
+    },
+    {
+      "stage": "site_validated",
+      "monotonic_s": 23054.38094974,
+      "command": "ppo",
+      "site": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/calibration/realman/grasp_site.onsite_grasp_lift_20261127.json",
+      "observation_site": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/calibration/realman/grasp_site.onsite_pregrasp_20261127.json",
+      "prepare_site": null,
+      "auto_prepare_observation": false,
+      "prepare_from_zero": false,
+      "resume_from_zero_path": false,
+      "calibration": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/calibration/realman/calibration.20261127.json",
+      "calibration_sha256": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26",
+      "checkpoint_sha256": "b6040cdc743306329d552164b8263dac1af57b4ceaa9d2cab64dc4fe9a2d205e",
+      "reach_checkpoint_sha256": "2c2c7427539a3aff836982363a4db6a97b1c1fdd96df37bb987bf474b9aea051",
+      "observation_tcp_base_m": [
+        0.3165687011,
+        -0.0091145948,
+        0.045963560999999986
+      ],
+      "pregrasp_tcp_z_base_m": -0.00605,
+      "control_period_s": 0.1,
+      "max_skipped_cycles": 1,
+      "approved_site_stage": "lift",
+      "scope": "read_only",
+      "motion_enabled": false
+    },
+    {
+      "stage": "connect_controller",
+      "monotonic_s": 23054.381231271,
+      "controller_ip": "192.168.1.18",
+      "motion_enabled": false
+    },
+    {
+      "stage": "observation_preflight",
+      "monotonic_s": 23054.494543261
+    }
+  ],
+  "stage": "observation_preflight",
+  "finished_at_utc": "2026-12-01T12:37:19.465742+00:00",
+  "events": {},
+  "pair_latency": null,
+  "arm_ack_latency": null,
+  "jaw_ack_latency": null,
+  "result": {
+    "status": "ppo_preflight_complete",
+    "scope": "read_only",
+    "motion_sent": false,
+    "ready_for_live_motion": false,
+    "controller": {
+      "model": "RML63II-6FB",
+      "arm_model_value": 3,
+      "force_type_value": 3,
+      "arm_dof": 6,
+      "controller_generation": 3
+    },
+    "frames": {
+      "work": {
+        "name": "Base",
+        "pose": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "payload": 0.0,
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "tool": {
+        "name": "Grip_plus",
+        "pose": [
+          0.0,
+          0.0,
+          0.256,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "payload": 0.906,
+        "x": 10.0,
+        "y": 44.0,
+        "z": 204.0
+      }
+    },
+    "collision_stage": 4,
+    "gripper_raw": {
+      "online": true,
+      "enabled": true,
+      "opening_raw": 833,
+      "force_g": 7,
+      "temperature_c": 26,
+      "mode": 2,
+      "error": 0,
+      "timestamp_s": 23059.551193343497
+    },
+    "checkpoint": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/outputs/grasp/ppo/tabletop_cartesian/realman_transfer/pure_transfer_seed19609_initial_rgbd_contact/checkpoints/step_00008192/model.zip",
+    "checkpoint_sha256": "b6040cdc743306329d552164b8263dac1af57b4ceaa9d2cab64dc4fe9a2d205e",
+    "control_period_s": 0.05,
+    "initial_jaw_reference_m": 0.06,
+    "measured_tcp_base_m": [
+      0.3165712041279379,
+      -0.009103647690662728,
+      0.04597057669055932
+    ],
+    "training_tcp_base_m": [
+      0.3165687011,
+      -0.0091145948,
+      0.045963560999999986
+    ],
+    "tcp_distance_from_training_observation_m": 1.3241006975460815e-05,
+    "observation_pose_accepted": true,
+    "final_frame_accepted": true,
+    "final_frame_age_s": 0.11441298000136157,
+    "final_frame_fresh": true,
+    "tcp_still_paired": true,
+    "final_cube_center_base_m": [
+      0.32731912801675345,
+      -0.022204240849573044,
+      -0.02809310090875128
+    ],
+    "final_cube_xy_from_sampling_center_m": 0.014330705316833189,
+    "final_cube_z_error_m": 0.0019068990912487205,
+    "stationary_batch": {
+      "cube_center_m": [
+        0.32731912801675345,
+        -0.022367134940727,
+        -0.028263055000633912
+      ],
+      "detections": 5,
+      "frames": 5,
+      "spread_m": 0.0003499402877571938,
+      "tcp_m": [
+        0.3165712041279379,
+        -0.009103647690662728,
+        0.04597057669055932
+      ],
+      "tcp_rotation_base": [
+        [
+          0.04735635822612449,
+          -0.9988748362894225,
+          0.0025370777162913682
+        ],
+        [
+          -0.9987720668491031,
+          -0.047314180293599586,
+          0.014687641918140924
+        ],
+        [
+          -0.014551076163973189,
+          -0.0032295155866296638,
+          -0.9998889120355051
+        ]
+      ],
+      "vertical_tcp_tilt_deg": 0.8540339892361201,
+      "signed_cube_z_error_m": 0.001736944999366087,
+      "target_minus_tcp_xy_m": [
+        0.01074792388881557,
+        -0.013263487250064272
+      ],
+      "gripper_edge_error_deg_by_tcp_axis": {
+        "x": 4.123655562761924,
+        "y": 4.120962767226973
+      }
+    },
+    "start_rejections": [],
+    "blockers": [
+      "synchronized_si_proprioception_and_execution_feedback",
+      "measured_gripper_gap_command_mapping",
+      "commissioned_motion_transport_and_fault_stop"
+    ],
+    "planned_targets": {
+      "pregrasp_tcp_base_m": [
+        0.32731912801675345,
+        -0.022204240849573044,
+        -0.00605
+      ],
+      "grasp_tcp_base_m": [
+        0.32731912801675345,
+        -0.022204240849573044,
+        -0.02605
+      ],
+      "lift_tcp_base_m": [
+        0.32731912801675345,
+        -0.022204240849573044,
+        0.003949999999999999
+      ]
+    },
+    "estimated_pregrasp_tcp_base_m": [
+      0.32731912801675345,
+      -0.022204240849573044,
+      -0.00605
+    ],
+    "measured_gripper_gap_command_mapping": true
+  }
+}

@@ -1,0 +1,424 @@
+{
+  "schema": 1,
+  "started_at_utc": "2026-12-02T03:40:53.360513+00:00",
+  "status": "physical_grasp_confirmed_by_operator",
+  "stages": [
+    {
+      "stage": "configuration",
+      "monotonic_s": 28109.389648993
+    },
+    {
+      "stage": "site_validated",
+      "monotonic_s": 28110.874759245,
+      "command": "ppo",
+      "site": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/calibration/realman/grasp_site.onsite_grasp_lift_20261127.json",
+      "observation_site": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/calibration/realman/grasp_site.onsite_pregrasp_20261127.json",
+      "prepare_site": null,
+      "auto_prepare_observation": true,
+      "release_at_table": false,
+      "prepare_from_zero": false,
+      "resume_from_zero_path": false,
+      "calibration": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/calibration/realman/calibration.20261127.json",
+      "calibration_sha256": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26",
+      "checkpoint_sha256": "b6040cdc743306329d552164b8263dac1af57b4ceaa9d2cab64dc4fe9a2d205e",
+      "reach_checkpoint_sha256": "2c2c7427539a3aff836982363a4db6a97b1c1fdd96df37bb987bf474b9aea051",
+      "observation_tcp_base_m": [
+        0.3165687011,
+        -0.0091145948,
+        0.045963560999999986
+      ],
+      "pregrasp_tcp_z_base_m": -0.00605,
+      "planar_workspace_base_m": {
+        "center_m": [
+          0.33423,
+          -0.00965
+        ],
+        "radius_m": 0.02
+      },
+      "control_period_s": 0.1,
+      "max_skipped_cycles": 1,
+      "approved_site_stage": "lift",
+      "scope": "ppo_execution_requested",
+      "motion_enabled": true
+    },
+    {
+      "stage": "connect_controller",
+      "monotonic_s": 28110.875073244,
+      "controller_ip": "192.168.1.18",
+      "motion_enabled": true
+    },
+    {
+      "stage": "traditional_route_preflight",
+      "monotonic_s": 28110.975979262
+    },
+    {
+      "stage": "observation_route_planned",
+      "monotonic_s": 28111.050710729,
+      "preparation": "already_at_observation",
+      "start_joint_deg": [
+        -2.687999963760376,
+        1.25600004196167,
+        95.73300170898438,
+        0.8539999723434448,
+        82.90399932861328,
+        -95.50599670410156
+      ],
+      "start_tcp_base_m": [
+        0.3165752802958377,
+        -0.009114903602706437,
+        0.04598463172376782
+      ],
+      "gripper": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 833,
+        "force_g": 4,
+        "temperature_c": 26,
+        "mode": 2,
+        "error": 0,
+        "timestamp_s": 28111.047505987997
+      },
+      "waypoints_joint_deg": [],
+      "speed_pct": 2,
+      "max_tcp_speed_m_s": 0.1,
+      "workspace_min_m": [
+        0.3115752819187606,
+        -0.014114903718438966,
+        0.04098463174909151
+      ],
+      "workspace_max_m": [
+        0.3215752819187606,
+        -0.004114903718438965,
+        0.05098463174909151
+      ]
+    },
+    {
+      "stage": "traditional_to_observation",
+      "monotonic_s": 28111.051114497
+    },
+    {
+      "stage": "observation_pose",
+      "monotonic_s": 28111.249418608,
+      "status": "ppo_start_prepared",
+      "tcp_base_m": [
+        0.31655530681235705,
+        -0.009113953388879551,
+        0.045963686446673535
+      ],
+      "joints_deg": [
+        -2.687999963760376,
+        1.2580000162124634,
+        95.73400115966797,
+        0.8539999723434448,
+        82.90499877929688,
+        -95.50599670410156
+      ],
+      "preparation": "already_at_observation",
+      "gripper": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 833,
+        "force_g": 4,
+        "temperature_c": 26,
+        "mode": 2,
+        "error": 0,
+        "timestamp_s": 28111.2470706355
+      },
+      "gripper_width_m": 0.05988279301745636
+    },
+    {
+      "stage": "observation_preflight",
+      "monotonic_s": 28111.250712893
+    },
+    {
+      "stage": "awaiting_ppo_confirmation",
+      "monotonic_s": 28117.358463081,
+      "cube_center_base_m": [
+        0.3304435279174181,
+        -0.026814841532158927,
+        -0.027518514988447235
+      ],
+      "pregrasp_tcp_base_m": [
+        0.3304435279174181,
+        -0.026814841532158927,
+        -0.00605
+      ],
+      "grasp_tcp_base_m": [
+        0.3304435279174181,
+        -0.026814841532158927,
+        -0.02605
+      ],
+      "lift_tcp_base_m": [
+        0.3304435279174181,
+        -0.026814841532158927,
+        0.003949999999999999
+      ]
+    },
+    {
+      "stage": "ppo_reach",
+      "monotonic_s": 28131.358470723,
+      "target_tcp_base_m": [
+        0.3304435279174181,
+        -0.026814841532158927,
+        -0.00605
+      ],
+      "max_policy_steps": 1000
+    },
+    {
+      "stage": "pregrasp",
+      "monotonic_s": 28231.158391323,
+      "cycle": 998,
+      "target_tcp_base_m": [
+        0.3304435279174181,
+        -0.026814841532158927,
+        -0.00605
+      ],
+      "measured_tcp_base_m": [
+        0.3307148211390019,
+        -0.026617993159253575,
+        -0.005239666127941189
+      ],
+      "error_m": 0.0008769209076071985,
+      "gripper_width_m": 0.05988279301745636
+    },
+    {
+      "stage": "ppo_lift",
+      "monotonic_s": 28231.596614443,
+      "start_tcp_base_m": [
+        0.33070450476912283,
+        -0.026610319949960586,
+        -0.005217705726360988
+      ]
+    },
+    {
+      "stage": "stopped_lift_audit",
+      "monotonic_s": 28327.910609744
+    },
+    {
+      "stage": "physical_confirmation",
+      "monotonic_s": 28330.129811874,
+      "result": {
+        "cycle": 962,
+        "timestamp_s": 28327.796405093,
+        "scheduled_s": 28327.796225412,
+        "timing_error_s": 0.0001796809992811177,
+        "actual_step_dt_s": 0.10000379799748771,
+        "estimate_hold_s": 3.000009504998161,
+        "physical_success": null,
+        "estimate_base_m": [
+          0.3306607275656052,
+          -0.026686121509723753,
+          0.00398212516799433
+        ],
+        "policy_observation": [
+          0.6612013578414917,
+          -0.05349057912826538,
+          0.009646777994930744,
+          0.0005859804223291576,
+          -5.722872811020352e-05,
+          0.00147080363240093,
+          0.006005579140037298,
+          0.005916792433708906,
+          -0.08402746170759201,
+          -0.014532818458974361,
+          -0.01112715620547533,
+          0.09359154105186462,
+          0.0005859804223291576,
+          -5.722872811020352e-05,
+          0.00147080363240093,
+          0.008585743606090546,
+          -0.04792299121618271,
+          0.9988141059875488,
+          0.2860337197780609,
+          0.01868342235684395,
+          0.03020356222987175,
+          0.9301393628120422,
+          1.0,
+          0.0,
+          1.0,
+          0.0003668911522254348,
+          -0.00015896736294962466,
+          -0.0007653378997929394,
+          1.0
+        ],
+        "motion_sent": true,
+        "status": "hold_estimated_requires_independent_confirmation",
+        "ppo_reach_arrival": {
+          "cycle": 998,
+          "target_tcp_base_m": [
+            0.3304435279174181,
+            -0.026814841532158927,
+            -0.00605
+          ],
+          "measured_tcp_base_m": [
+            0.3307148211390019,
+            -0.026617993159253575,
+            -0.005239666127941189
+          ],
+          "error_m": 0.0008769209076071985,
+          "gripper_width_m": 0.05988279301745636
+        },
+        "feedback_slots_skipped": 58,
+        "lift_audit": {
+          "status": "stopped_lift_measured",
+          "clearance_estimate_m": 0.03427959713768328,
+          "samples": 31,
+          "longest_visible_hold_s": 2.00138203899769,
+          "clearance_target_m": 0.027999999999999997,
+          "required_hold_s": 2.0,
+          "start_grip": {
+            "online": true,
+            "enabled": true,
+            "opening_raw": 256,
+            "force_g": 144,
+            "temperature_c": 26,
+            "mode": 6,
+            "error": 0,
+            "timestamp_s": 28327.915321202498
+          },
+          "end_grip": {
+            "online": true,
+            "enabled": true,
+            "opening_raw": 257,
+            "force_g": 144,
+            "temperature_c": 26,
+            "mode": 6,
+            "error": 0,
+            "timestamp_s": 28330.006111378498
+          }
+        }
+      }
+    }
+  ],
+  "stage": "physical_confirmation",
+  "finished_at_utc": "2026-12-02T03:46:08.377332+00:00",
+  "events": {
+    "feedback": 1905,
+    "vision_preflight": 3,
+    "confirmation_requested": 1,
+    "confirmation_answered": 1,
+    "policy_request": 1902,
+    "arm_command": 626,
+    "arm_ack": 626,
+    "arm_request_limited": 1232,
+    "arm_segment_settled": 76,
+    "feedback_missed": 58,
+    "command_deferred": 45,
+    "pregrasp_vision_check": 1,
+    "jaw_command": 63,
+    "jaw_ack": 64,
+    "jaw_position_settled_in_tolerance": 1,
+    "force_pick": 1,
+    "grip_verified": 1,
+    "stop_requested": 1,
+    "jaw_stop_confirmed": 1,
+    "stop_confirmed": 1
+  },
+  "pair_latency": {
+    "p50_s": 0.011393614000553498,
+    "p95_s": 0.01804653719809721,
+    "max_s": 0.05786701500255731
+  },
+  "arm_ack_latency": {
+    "p50_s": 0.00662472899966815,
+    "p95_s": 0.012202624249766814,
+    "max_s": 0.030598941000789637
+  },
+  "jaw_ack_latency": {
+    "p50_s": 0.006407290999050019,
+    "p95_s": 0.04334827210132061,
+    "max_s": 0.050814264999644365
+  },
+  "result": {
+    "cycle": 962,
+    "timestamp_s": 28327.796405093,
+    "scheduled_s": 28327.796225412,
+    "timing_error_s": 0.0001796809992811177,
+    "actual_step_dt_s": 0.10000379799748771,
+    "estimate_hold_s": 3.000009504998161,
+    "physical_success": null,
+    "estimate_base_m": [
+      0.3306607275656052,
+      -0.026686121509723753,
+      0.00398212516799433
+    ],
+    "policy_observation": [
+      0.6612013578414917,
+      -0.05349057912826538,
+      0.009646777994930744,
+      0.0005859804223291576,
+      -5.722872811020352e-05,
+      0.00147080363240093,
+      0.006005579140037298,
+      0.005916792433708906,
+      -0.08402746170759201,
+      -0.014532818458974361,
+      -0.01112715620547533,
+      0.09359154105186462,
+      0.0005859804223291576,
+      -5.722872811020352e-05,
+      0.00147080363240093,
+      0.008585743606090546,
+      -0.04792299121618271,
+      0.9988141059875488,
+      0.2860337197780609,
+      0.01868342235684395,
+      0.03020356222987175,
+      0.9301393628120422,
+      1.0,
+      0.0,
+      1.0,
+      0.0003668911522254348,
+      -0.00015896736294962466,
+      -0.0007653378997929394,
+      1.0
+    ],
+    "motion_sent": true,
+    "status": "hold_estimated_requires_independent_confirmation",
+    "ppo_reach_arrival": {
+      "cycle": 998,
+      "target_tcp_base_m": [
+        0.3304435279174181,
+        -0.026814841532158927,
+        -0.00605
+      ],
+      "measured_tcp_base_m": [
+        0.3307148211390019,
+        -0.026617993159253575,
+        -0.005239666127941189
+      ],
+      "error_m": 0.0008769209076071985,
+      "gripper_width_m": 0.05988279301745636
+    },
+    "feedback_slots_skipped": 58,
+    "lift_audit": {
+      "status": "stopped_lift_measured",
+      "clearance_estimate_m": 0.03427959713768328,
+      "samples": 31,
+      "longest_visible_hold_s": 2.00138203899769,
+      "clearance_target_m": 0.027999999999999997,
+      "required_hold_s": 2.0,
+      "start_grip": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 256,
+        "force_g": 144,
+        "temperature_c": 26,
+        "mode": 6,
+        "error": 0,
+        "timestamp_s": 28327.915321202498
+      },
+      "end_grip": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 257,
+        "force_g": 144,
+        "temperature_c": 26,
+        "mode": 6,
+        "error": 0,
+        "timestamp_s": 28330.006111378498
+      }
+    }
+  },
+  "physical_success": true
+}

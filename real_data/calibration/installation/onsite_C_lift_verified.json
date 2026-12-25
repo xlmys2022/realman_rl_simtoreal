@@ -1,0 +1,51 @@
+{
+  "result": "passed",
+  "source": "onsite_C_lift_execution.log",
+  "requested_xyz_m": [
+    0.256234,
+    0.184079,
+    0.18018
+  ],
+  "confirmed_start_tcp_m": [
+    0.25624442781466167,
+    0.1840763460488338,
+    0.17524371248076911
+  ],
+  "reported_end_tcp_m": [
+    0.2561588308150158,
+    0.18404349832685096,
+    0.18038719174557233
+  ],
+  "end_displacement_mm": [
+    -0.08559699964588718,
+    -0.03284772198283714,
+    5.143479264803213
+  ],
+  "end_target_error_mm": 0.2232469363751281,
+  "settled_tcp_m": [
+    0.2562151349915921,
+    0.18407461410047085,
+    0.18018847839570057
+  ],
+  "settled_displacement_mm": [
+    -0.02929282306957104,
+    -0.0017319483629485433,
+    4.944765914931454
+  ],
+  "settled_target_error_mm": 0.02114256017056405,
+  "measured_wrist_change_deg": 0.004078510934872075,
+  "collision_stage": 4,
+  "controller_error_codes": [
+    0
+  ],
+  "gripper": {
+    "online": true,
+    "enabled": true,
+    "opening_raw": 1001,
+    "force_g": 0,
+    "temperature_c": 26,
+    "mode": 1,
+    "error": 0,
+    "timestamp_s": 28258.050720086
+  }
+}

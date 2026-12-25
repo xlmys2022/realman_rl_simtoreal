@@ -1,0 +1,397 @@
+2026-11-26 15:50:45 - libs.auxiliary - INFO: create folder eye_hand_data/data20261126
+2026-11-26 15:50:45 - libs.auxiliary - INFO: command:['ping', '-c', '1', '192.168.1.18']
+2026-11-26 15:50:45 - __main__ - INFO: robot_ip:192.168.1.18
+2026-11-26 15:50:46 - __main__ - INFO: response:{"change_work_frame":true,"command":"set_change_work_frame"}
+
+2026-11-26 15:50:46 - __main__ - INFO: 开始手眼标定程序，当前程序版号V1.0.0
+2026-11-26 15:53:49 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[1827,-18521,78668,-2083,109013,178549],"pose":[252075,-5304,293007,3104,-188,45]},"state":"current_arm_state"}
+
+2026-11-26 15:53:49 - __main__ - INFO: 获取状态：成功，当前位姿为[0.252075, -0.005304, 0.293007, 3.104, -0.188, 0.045]
+2026-11-26 15:53:49 - __main__ - INFO: ===采集第1次数据！
+2026-11-26 15:55:51 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[1972,-11149,45203,-3720,137386,178467],"pose":[182272,-10787,458172,3100,-149,13]},"state":"current_arm_state"}
+
+2026-11-26 15:55:51 - __main__ - INFO: 获取状态：成功，当前位姿为[0.182272, -0.010787, 0.458172, 3.1, -0.149, 0.013]
+2026-11-26 15:55:51 - __main__ - INFO: ===采集第2次数据！
+2026-11-26 15:56:18 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[43019,-9085,51925,-8392,132444,214120],"pose":[181792,112456,412484,3108,-128,54]},"state":"current_arm_state"}
+
+2026-11-26 15:56:18 - __main__ - INFO: 获取状态：成功，当前位姿为[0.181792, 0.112456, 0.412484, 3.108, -0.128, 0.054]
+2026-11-26 15:56:18 - __main__ - INFO: ===采集第3次数据！
+2026-11-26 15:56:51 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[22357,6326,50734,-2422,121798,286106],"pose":[320537,116756,324114,-3112,-28,-1484]},"state":"current_arm_state"}
+
+2026-11-26 15:56:51 - __main__ - INFO: 获取状态：成功，当前位姿为[0.320537, 0.116756, 0.324114, -3.112, -0.028, -1.484]
+2026-11-26 15:56:51 - __main__ - INFO: ===采集第4次数据！
+2026-11-26 15:57:25 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[55226,6068,58193,-24126,130881,243538],"pose":[233376,125771,311965,2771,-238,-335]},"state":"current_arm_state"}
+
+2026-11-26 15:57:25 - __main__ - INFO: 获取状态：成功，当前位姿为[0.233376, 0.125771, 0.311965, 2.771, -0.238, -0.335]
+2026-11-26 15:57:25 - __main__ - INFO: ===采集第5次数据！
+2026-11-26 15:58:09 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[74698,29109,57115,-26813,122205,243457],"pose":[227466,269928,155675,2510,-217,115]},"state":"current_arm_state"}
+
+2026-11-26 15:58:09 - __main__ - INFO: 获取状态：成功，当前位姿为[0.227466, 0.269928, 0.155675, 2.51, -0.217, 0.115]
+2026-11-26 15:58:09 - __main__ - INFO: ===采集第6次数据！
+2026-11-26 16:00:13 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[-51326,14212,48841,27504,131040,166820],"pose":[286821,-141963,315377,-2683,78,-373]},"state":"current_arm_state"}
+
+2026-11-26 16:00:13 - __main__ - INFO: 获取状态：成功，当前位姿为[0.286821, -0.141963, 0.315377, -2.683, 0.078, -0.373]
+2026-11-26 16:00:13 - __main__ - INFO: ===采集第7次数据！
+2026-11-26 16:00:50 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[-34071,30643,39782,16035,128259,166813],"pose":[365295,-145404,213041,-2805,232,-186]},"state":"current_arm_state"}
+
+2026-11-26 16:00:50 - __main__ - INFO: 获取状态：成功，当前位姿为[0.365295, -0.145404, 0.213041, -2.805, 0.232, -0.186]
+2026-11-26 16:00:50 - __main__ - INFO: ===采集第8次数据！
+2026-11-26 16:01:37 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"device":0,"state":"current_trajectory_state","trajectory_connect":0,"trajectory_state":false}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[6859,-64675,131200,-8949,78592,185828],"pose":[195364,-36122,118388,3038,-620,33]},"state":"current_arm_state"}
+
+2026-11-26 16:01:37 - __main__ - INFO: 获取状态：成功，当前位姿为[0.195364, -0.036122, 0.118388, 3.038, -0.62, 0.033]
+2026-11-26 16:01:37 - __main__ - INFO: ===采集第9次数据！
+2026-11-26 16:02:22 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[6135,-44601,68870,644,127201,185762],"pose":[61206,10075,442360,-3081,-494,0]},"state":"current_arm_state"}
+
+2026-11-26 16:02:22 - __main__ - INFO: 获取状态：成功，当前位姿为[0.061206, 0.010075, 0.44236, -3.081, -0.494, 0.0]
+2026-11-26 16:02:22 - __main__ - INFO: ===采集第10次数据！
+2026-11-26 16:02:49 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[1201,30599,20587,-5550,142602,180730],"pose":[373430,-14977,323016,3060,236,-71]},"state":"current_arm_state"}
+
+2026-11-26 16:02:49 - __main__ - INFO: 获取状态：成功，当前位姿为[0.37343, -0.014977, 0.323016, 3.06, 0.236, -0.071]
+2026-11-26 16:02:49 - __main__ - INFO: ===采集第11次数据！
+2026-11-26 16:03:22 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[197,47149,10567,-5633,144332,180869],"pose":[425592,-20749,229531,3046,379,-98]},"state":"current_arm_state"}
+
+2026-11-26 16:03:22 - __main__ - INFO: 获取状态：成功，当前位姿为[0.425592, -0.020749, 0.229531, 3.046, 0.379, -0.098]
+2026-11-26 16:03:22 - __main__ - INFO: ===采集第12次数据！
+2026-11-26 16:05:10 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[30385,9300,40763,-17427,134662,232148],"pose":[292098,75412,376922,2952,-146,-571]},"state":"current_arm_state"}
+
+2026-11-26 16:05:10 - __main__ - INFO: 获取状态：成功，当前位姿为[0.292098, 0.075412, 0.376922, 2.952, -0.146, -0.571]
+2026-11-26 16:05:10 - __main__ - INFO: ===采集第13次数据！
+2026-11-26 16:05:52 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[98128,-4246,72829,-28325,126892,250756],"pose":[121662,190049,295086,2776,-358,297]},"state":"current_arm_state"}
+
+2026-11-26 16:05:52 - __main__ - INFO: 获取状态：成功，当前位姿为[0.121662, 0.190049, 0.295086, 2.776, -0.358, 0.297]
+2026-11-26 16:05:52 - __main__ - INFO: ===采集第14次数据！
+2026-11-26 16:06:15 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[83329,18864,72494,-31609,122260,250274],"pose":[197180,204819,178419,2419,-339,200]},"state":"current_arm_state"}
+
+2026-11-26 16:06:15 - __main__ - INFO: 获取状态：成功，当前位姿为[0.19718, 0.204819, 0.178419, 2.419, -0.339, 0.2]
+2026-11-26 16:06:15 - __main__ - INFO: ===采集第15次数据！
+2026-11-26 16:09:20 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[-49748,10989,65011,16561,113333,148226],"pose":[290488,-185872,207344,-2824,-21,-223]},"state":"current_arm_state"}
+
+2026-11-26 16:09:20 - __main__ - INFO: 获取状态：成功，当前位姿为[0.290488, -0.185872, 0.207344, -2.824, -0.021, -0.223]
+2026-11-26 16:09:20 - __main__ - INFO: ===采集第16次数据！
+2026-11-26 16:09:46 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[-46678,-8933,62421,14044,113826,101438],"pose":[268860,-159481,362709,2948,-238,704]},"state":"current_arm_state"}
+
+2026-11-26 16:09:46 - __main__ - INFO: 获取状态：成功，当前位姿为[0.26886, -0.159481, 0.362709, 2.948, -0.238, 0.704]
+2026-11-26 16:09:46 - __main__ - INFO: ===采集第17次数据！
+2026-11-26 16:09:59 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[-64304,-9080,95528,22403,97491,101375],"pose":[233670,-147302,145170,-2998,-369,261]},"state":"current_arm_state"}
+
+2026-11-26 16:09:59 - __main__ - INFO: 获取状态：成功，当前位姿为[0.23367, -0.147302, 0.14517, -2.998, -0.369, 0.261]
+2026-11-26 16:09:59 - __main__ - INFO: ===采集第18次数据！
+2026-11-26 16:10:46 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[-103373,-15043,89046,28900,120842,42327],"pose":[130625,-146996,248919,2900,-474,863]},"state":"current_arm_state"}
+
+2026-11-26 16:10:46 - __main__ - INFO: 获取状态：成功，当前位姿为[0.130625, -0.146996, 0.248919, 2.9, -0.474, 0.863]
+2026-11-26 16:10:46 - __main__ - INFO: ===采集第19次数据！
+2026-11-26 16:11:30 - __main__ - INFO: response:{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"command":"start_drag_teach","drag_teach":true}
+{"command":"stop_drag_teach","drag_teach":true}
+{"arm_state":{"err":[0],"joint":[2194,-11314,79933,-1797,89530,-536],"pose":[386324,2618,267879,-3106,381,-3092]},"state":"current_arm_state"}
+
+2026-11-26 16:11:30 - __main__ - INFO: 获取状态：成功，当前位姿为[0.386324, 0.002618, 0.267879, -3.106, 0.381, -3.092]
+2026-11-26 16:11:30 - __main__ - INFO: ===采集第20次数据！
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/1.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/2.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/3.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/4.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/5.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/6.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/7.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/8.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/9.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/10.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/11.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/12.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/13.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/14.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/15.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/16.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/17.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/18.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/19.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/20.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 旋转矩阵是:
+ [[-0.01227242 -0.99952107 -0.02840804]
+ [ 0.99985857 -0.01193994 -0.01184416]
+ [ 0.0114993  -0.02854938  0.99952624]]
+2026-11-26 16:15:36 - __main__ - INFO: 平移向量是:
+ [[ 0.08198574]
+ [-0.04459602]
+ [-0.26746293]]
+2026-11-26 16:15:36 - __main__ - INFO: 四元数是：
+ [-0.00594298 -0.01419727  0.71129083  0.7027293 ]

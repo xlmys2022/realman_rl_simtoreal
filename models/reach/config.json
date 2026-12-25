@@ -1,0 +1,146 @@
+{
+  "task": "reach",
+  "environment": {
+    "action_scale": 0.001,
+    "control_period": 0.05,
+    "max_episode_steps": 1000,
+    "success_threshold": 0.001,
+    "gravity_compensation": true,
+    "target_radius": 0.2,
+    "target_min_radius": 0.005,
+    "workspace_radius": 0.22,
+    "max_home_joint_delta": 6.283185307179586,
+    "max_orientation_error": 0.08726646259971647,
+    "reward_progress_parameters": {
+      "w_progress": 1.0,
+      "progress_scale": 0.005,
+      "w_distance": 0.2,
+      "distance_scale": 0.4,
+      "step_cost": 0.01,
+      "success_bonus": 20.0,
+      "safety_penalty": 50.0,
+      "rejection_cost": 1.0
+    },
+    "goals_per_episode": 5,
+    "min_goal_distance": 0.01,
+    "control_ik_iterations": 600,
+    "control_ik_damping": 0.001,
+    "control_ik_seed_weight": 1e-06
+  },
+  "seed": 2027,
+  "n_envs": 1,
+  "observation_transform": {
+    "schema": 6,
+    "observation_mode": "goal_relative_v3",
+    "method": "asinh_observation_keep_si_goals",
+    "output_dtype": {
+      "observation": "float32",
+      "achieved_goal": "float64",
+      "desired_goal": "float64"
+    },
+    "clipping": false,
+    "reward_normalization": false,
+    "offset": {
+      "observation": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "achieved_goal": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "desired_goal": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "scale": {
+      "observation": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "achieved_goal": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "desired_goal": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  },
+  "observation_mode": "goal_relative_v3",
+  "reward_parameters": {
+    "w_progress": 1.0,
+    "progress_scale": 0.005,
+    "w_distance": 0.2,
+    "distance_scale": 0.4,
+    "step_cost": 0.01,
+    "success_bonus": 20.0,
+    "safety_penalty": 50.0,
+    "rejection_cost": 1.0
+  },
+  "pure_rl": true,
+  "policy_architecture": {
+    "features": 12,
+    "actor": [
+      256,
+      256,
+      3
+    ],
+    "critic": [
+      256,
+      256,
+      1
+    ],
+    "activation": "Tanh",
+    "distribution": "DiagGaussianDistribution",
+    "squash_output": false,
+    "orthogonal_init": true,
+    "log_std_initial": [
+      -0.2728869318962097,
+      -0.38616931438446045,
+      -0.26167282462120056
+    ],
+    "action_handling": "Stock Gaussian raw actions; SB3 clips to the original Box before env.step"
+  },
+  "ppo": {
+    "learning_rate": 0.0003,
+    "n_steps": 512,
+    "batch_size": 64,
+    "n_epochs": 10,
+    "gamma": 0.99,
+    "gae_lambda": 0.95,
+    "clip_range": 0.2,
+    "ent_coef": 0.0,
+    "vf_coef": 0.5,
+    "max_grad_norm": 0.5,
+    "policy_kwargs": {
+      "net_arch": {
+        "pi": [
+          256,
+          256
+        ],
+        "vf": [
+          256,
+          256
+        ]
+      }
+    },
+    "device": "cpu"
+  },
+  "training_task": "random_start_multi_reach_20cm",
+  "run": "random_start_multi_20cm_seed2027_continue"
+}

@@ -11,26 +11,26 @@
 python -I tools/communication_monitor.py
 
 # 部署终端，CONTROLLER_IP 为现场控制器的 IPv4 地址
-REALMAN_SDK_OBSERVER=realman_rl_simtoreal.common.monitoring.communication_monitor:create_publisher \
-  python -I scripts/deploy/grasp_real_cube.py ppo --ip "$CONTROLLER_IP" --plan-observation
+REALMAN_SDK_OBSERVER=1 \
+  python -I scripts/deploy.py --ip "$CONTROLLER_IP" --plan-observation
 ```
 
 使用自定义套接字时，在两个终端设置相同的 `REALMAN_MONITOR_SOCKET`。套接字位于当前用户的私有目录。
 
 ## 方块 HSV 标定
 
-选取彩色相机，按实时掩膜调整 HSV 滑块。点击 **保存 HSV** 后，默认在 `outputs/calibration/` 下创建一个新目录写入 `hsv.json`。
+选取彩色相机，按实时掩膜调整 HSV 滑块。点击 **保存 HSV** 后，默认在 `real_data/calibration/` 下创建一个新目录写入 `hsv.json`。
 
 ```bash
 python -I tools/calibrate_cube_hsv.py
 
 # 可选，按现场设备编号修改 --camera
-python -I tools/calibrate_cube_hsv.py --camera 0 --output-dir outputs/calibration/cube_hsv_01
+python -I tools/calibrate_cube_hsv.py --camera 0 --output-dir real_data/calibration/cube_hsv_01
 ```
 
 ## 真机末端负载辨识
 
-使用 RML63II-6FB 的原始六维力辨识静态质量和重心。`collect` 在操作员通过示教器调整姿态后采集只读数据，`fit` 用采集文件做离线拟合。`self-test` 用合成数据验证辨识与独立验证。产物写入 `outputs/calibration/force/`。
+使用 RML63II-6FB 的原始六维力辨识静态质量和重心。`collect` 在操作员通过示教器调整姿态后采集只读数据，`fit` 用采集文件做离线拟合。`self-test` 用合成数据验证辨识与独立验证。真机产物写入 `real_data/force/`，合成自测结果写入 `outputs/force/`。
 
 ```bash
 # 离线自检

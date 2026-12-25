@@ -1,0 +1,138 @@
+[
+  {
+    "command": "grasp",
+    "site": "assets/calibration/realman/grasp_site.onsite_pregrasp_20261127.json",
+    "calibration": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/calibration/realman/calibration.20261127.json",
+    "calibration_sha256": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26",
+    "motion_enabled": false
+  },
+  {
+    "controller": {
+      "model": "RML63II-6FB",
+      "arm_model_value": 3,
+      "force_type_value": 3,
+      "arm_dof": 6,
+      "controller_generation": 3
+    },
+    "frames": {
+      "work": {
+        "name": "Base",
+        "pose": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "payload": 0,
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "tool": {
+        "name": "Grip_plus",
+        "pose": [
+          0,
+          0,
+          0.256,
+          0,
+          0,
+          0
+        ],
+        "payload": 0.906,
+        "x": 10,
+        "y": 44,
+        "z": 204
+      }
+    },
+    "collision_stage": 4,
+    "tcp_m": [
+      0.3288190955209984,
+      -0.01883583359637709,
+      0.043948158066125675
+    ]
+  },
+  {
+    "gripper": {
+      "online": true,
+      "enabled": true,
+      "opening_raw": 1001,
+      "force_g": 0,
+      "temperature_c": 26,
+      "mode": 1,
+      "error": 0,
+      "timestamp_s": 434.17010196900003
+    }
+  },
+  {
+    "cube_center_m": [
+      0.3292374014854431,
+      -0.021856609731912613,
+      -0.02861318135554019
+    ],
+    "detections": 5,
+    "frames": 8,
+    "spread_m": 0.000909299582693315,
+    "tcp_m": [
+      0.3288190955209984,
+      -0.01883583359637709,
+      0.043948158066125675
+    ],
+    "tcp_rotation_base": [
+      [
+        0.04947341487647158,
+        -0.9987733228676136,
+        -0.0020568783255671117
+      ],
+      [
+        -0.9985469493998582,
+        -0.049506040460450235,
+        0.021287127616588568
+      ],
+      [
+        -0.02136284308553486,
+        0.001000742681177837,
+        -0.9997712875700067
+      ]
+    ],
+    "vertical_tcp_tilt_deg": 1.225436444302879,
+    "signed_cube_z_error_m": 0.00138681864445981,
+    "target_minus_tcp_xy_m": [
+      0.0004183059644446985,
+      -0.003020776135535523
+    ],
+    "gripper_edge_error_deg_by_tcp_axis": {
+      "x": 10.953260399757985,
+      "y": 10.954485589763491
+    }
+  },
+  {
+    "status": "plan_checked",
+    "start_after": null,
+    "until": "pregrasp",
+    "cube_center_m": [
+      0.3292374014854431,
+      -0.021856609731912613,
+      -0.02861318135554019
+    ],
+    "start_tcp_m": [
+      0.3288190955209984,
+      -0.01883583359637709,
+      0.043948158066125675
+    ],
+    "visual_z_error_m": 0.00138681864445981,
+    "waypoints_m": {
+      "align": [
+        0.3292374014854431,
+        -0.021856609731912613,
+        0.043948158066125675
+      ],
+      "pregrasp": [
+        0.3292374014854431,
+        -0.021856609731912613,
+        -0.00605
+      ]
+    }
+  }
+]

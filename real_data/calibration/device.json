@@ -1,0 +1,154 @@
+{
+  "hardware": {
+    "recorded_on": "2026-11-24",
+    "model": "RML63-6FB",
+    "arm_dof": 6,
+    "arm_generation": "II",
+    "sdk_arm_model_value": 3,
+    "sdk_force_type": "ISF",
+    "controller_generation": 3,
+    "platform_name": "RM_ARM",
+    "platform": {
+      "version": "V1.7.0",
+      "revision": null,
+      "build_time": "2025-03-10T20:42:49"
+    },
+    "pendant_server": {
+      "version": "V1.7.0",
+      "revision": "15db53f",
+      "build_time": null
+    },
+    "pendant_web": {
+      "version": "V1.7.0",
+      "revision": "6fc7c5e6",
+      "build_time": null
+    },
+    "pendant_build_time": "2025-03-10T20:43:59",
+    "controller_plan": {
+      "version": "V1.7.0",
+      "revision": "b34c631",
+      "build_time": "2025-03-10T20:43:18"
+    },
+    "controller_control": {
+      "version": "V1.7.0",
+      "revision": "1a610b9",
+      "build_time": "2025-03-10T20:43:02"
+    },
+    "controller_algorithm": {
+      "version": "V1.5.2",
+      "revision": "0cabec5b",
+      "build_time": null
+    },
+    "dynamics_model_version": 2,
+    "joint_firmware": [
+      "Vd5.1.0",
+      "Vd5.1.0",
+      "Vd5.1.0",
+      "Vd5.1.0",
+      "Vd5.1.0",
+      "Ve5.1.0"
+    ],
+    "tool_interface_board_version": "V1.9.8",
+    "controller_api2_release": "1.0.7",
+    "observed_sdk_version": "1.1.7",
+    "controller_dh": {
+      "d_m": [
+        0.172,
+        0.0,
+        0.0,
+        0.405,
+        0.0,
+        0.1322
+      ],
+      "a_m": [
+        0.0,
+        -0.086,
+        0.38,
+        0.069,
+        0.0,
+        0.0
+      ],
+      "alpha_deg": [
+        0.0,
+        -90.0,
+        0.0,
+        90.0,
+        -90.0,
+        -90.0
+      ],
+      "offset_deg": [
+        0.0,
+        -90.0,
+        90.0,
+        0.0,
+        180.0,
+        180.0
+      ]
+    },
+    "joint_min_deg": [
+      -178.0,
+      -178.0,
+      -178.0,
+      -178.0,
+      -178.0,
+      -360.0
+    ],
+    "joint_max_deg": [
+      178.0,
+      178.0,
+      145.0,
+      178.0,
+      178.0,
+      360.0
+    ],
+    "joint_max_speed_deg_s": [
+      180.0,
+      180.0,
+      225.0,
+      225.0,
+      225.0,
+      225.0
+    ],
+    "packing_joints_deg": null
+  },
+  "installation": {
+    "base_above_table_m": 0.04,
+    "tcp_name": "Grip_plus",
+    "flange_tcp_m": 0.256,
+    "tool_payload_kg": 0.906,
+    "tool_center_of_mass_m": [
+      0.01,
+      0.044,
+      0.204
+    ],
+    "gripper_open_feedback_raw": 1001,
+    "gripper_measured_open_gap_m": 0.071,
+    "gripper_closing_axis_tcp": "y",
+    "onsite_guarded_tcp_speed_m_s": 0.005,
+    "onsite_observed_cube_xy_m": [
+      0.33423,
+      -0.00965
+    ],
+    "gripper_mount_to_nominal_tcp_m": 0.147530235,
+    "adapter_radius_m": 0.0285,
+    "cube_edge_m": 0.02,
+    "camera_serial": "152122072347",
+    "camera_width": 640,
+    "camera_height": 480,
+    "camera_fps": 30,
+    "vision_effective_hz": 15.0,
+    "camera_fx_px": 605.1117553710938,
+    "camera_fy_px": 605.1603393554688,
+    "camera_cx_px": 303.91363525390625,
+    "camera_cy_px": 248.02447509765625,
+    "camera_distortion": "inverse_brown_conrady",
+    "camera_distortion_coeffs": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "depth_unit_m": 0.001
+  }
+}

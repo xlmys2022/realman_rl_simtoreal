@@ -1,0 +1,57 @@
+{
+  "environment": {
+    "action_scale": 0.001,
+    "control_period": 0.05,
+    "max_episode_steps": 1000,
+    "success_threshold": 0.001,
+    "gravity_compensation": true,
+    "target_radius": 0.2,
+    "target_min_radius": 0.005,
+    "workspace_radius": 0.22,
+    "max_home_joint_delta": 6.283185307179586,
+    "max_orientation_error": 0.08726646259971647,
+    "reward_progress_parameters": {
+      "w_progress": 1.0,
+      "progress_scale": 0.005,
+      "w_distance": 0.2,
+      "distance_scale": 0.4,
+      "step_cost": 0.01,
+      "success_bonus": 20.0,
+      "safety_penalty": 50.0,
+      "rejection_cost": 1.0
+    },
+    "goals_per_episode": 5,
+    "min_goal_distance": 0.01,
+    "control_ik_iterations": 600,
+    "control_ik_damping": 0.001,
+    "control_ik_seed_weight": 1e-06
+  },
+  "ppo": {
+    "learning_rate": 0.0003,
+    "n_steps": 512,
+    "batch_size": 64,
+    "n_epochs": 10,
+    "gamma": 0.99,
+    "gae_lambda": 0.95,
+    "clip_range": 0.2,
+    "ent_coef": 0.0,
+    "vf_coef": 0.5,
+    "max_grad_norm": 0.5,
+    "policy_kwargs": {
+      "net_arch": {
+        "pi": [
+          256,
+          256
+        ],
+        "vf": [
+          256,
+          256
+        ]
+      }
+    },
+    "device": "cpu"
+  },
+  "n_envs": 1,
+  "steps": 16384,
+  "seed": 2027
+}

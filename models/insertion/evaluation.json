@@ -1,0 +1,99 @@
+{
+  "sha256": "6fba4eefbbf0670598b7bf175cbd791927f8b4105d5dacdd01414c5243e6e7c0",
+  "source": "temporal_trace.json",
+  "summary": {
+    "episodes": 5,
+    "successes": 5,
+    "success_rate": 1.0,
+    "outcomes": {
+      "success": 5
+    },
+    "narrow_episodes": 5,
+    "narrow_successes": 5,
+    "contact_episodes": 5,
+    "contact_successes": 5,
+    "retries": 0,
+    "peak_filtered_load_n": 1.5548735480572822,
+    "mean_residual_mm": 0.01177128836132132,
+    "success_mean_duration_s": 5.59,
+    "success_mean_depth_mm": 39.31544654091543,
+    "success_mean_max_side_motion_mm": 7.087310085306051
+  },
+  "episodes": [
+    {
+      "seed": 108,
+      "success": true,
+      "reason": "success",
+      "duration_s": 5.5,
+      "depth_mm": 38.935059257936004,
+      "hold_s": 0.512,
+      "margin_mm": 0.2206951677508548
+    },
+    {
+      "seed": 122,
+      "success": true,
+      "reason": "success",
+      "duration_s": 5.0,
+      "depth_mm": 39.06221257529572,
+      "hold_s": 0.523,
+      "margin_mm": 1.5408425411592084
+    },
+    {
+      "seed": 144,
+      "success": true,
+      "reason": "success",
+      "duration_s": 5.6000000000000005,
+      "depth_mm": 39.277518129255604,
+      "hold_s": 0.513,
+      "margin_mm": 0.5301361881378565
+    },
+    {
+      "seed": 130238,
+      "success": true,
+      "reason": "success",
+      "duration_s": 6.15,
+      "depth_mm": 39.34664591391401,
+      "hold_s": 0.515,
+      "margin_mm": 0.30481834387249485
+    },
+    {
+      "seed": 120110,
+      "success": true,
+      "reason": "success",
+      "duration_s": 5.7,
+      "depth_mm": 39.9557968281758,
+      "hold_s": 0.519,
+      "margin_mm": 2.446667049664595
+    }
+  ],
+  "replay_6fb": {
+    "seeds": [
+      108,
+      122,
+      144,
+      130238,
+      120110
+    ],
+    "steps": [
+      110,
+      100,
+      112,
+      123,
+      114
+    ],
+    "rewards": [
+      20.79817230611028,
+      24.677209403314293,
+      24.50183118641343,
+      24.427420680323642,
+      26.083550450389783
+    ],
+    "reasons": [
+      "success",
+      "success",
+      "success",
+      "success",
+      "success"
+    ]
+  }
+}

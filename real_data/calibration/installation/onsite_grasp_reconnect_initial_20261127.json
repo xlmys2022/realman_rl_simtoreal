@@ -1,0 +1,150 @@
+{
+  "identity": {
+    "model": "RML63II-6FB",
+    "arm_model_value": 3,
+    "force_type_value": 3,
+    "arm_dof": 6,
+    "controller_generation": 3
+  },
+  "controller_frames": {
+    "work": {
+      "name": "Base",
+      "pose": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "payload": 0,
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "tool": {
+      "name": "Grip_plus",
+      "pose": [
+        0,
+        0,
+        0.256,
+        0,
+        0,
+        0
+      ],
+      "payload": 0.906,
+      "x": 10,
+      "y": 44,
+      "z": 204
+    }
+  },
+  "joint_deg": [
+    -4.698999881744385,
+    3.555999994277954,
+    93.64299774169922,
+    1.215000033378601,
+    83.01899719238281,
+    -97.68599700927734
+  ],
+  "controller_pose_m_rad": [
+    0.328819,
+    -0.018829,
+    0.04394,
+    3.14,
+    0.021,
+    -1.521
+  ],
+  "T_base_flange": [
+    [
+      0.04947342401724478,
+      -0.9987733572998473,
+      -0.002039868623594252,
+      0.32934837794595373
+    ],
+    [
+      -0.9985469992181691,
+      -0.04950568474441119,
+      0.021285617923304002,
+      -0.024279785348551873
+    ],
+    [
+      -0.021360493168459817,
+      0.0009838322919006443,
+      -0.9997713545634429,
+      0.2998895988275149
+    ],
+    [
+      0,
+      0,
+      0,
+      1
+    ]
+  ],
+  "error_codes": [
+    0
+  ],
+  "timestamp_s": 338.99954452149996,
+  "request_interval_s": [
+    338.996238852,
+    339.002850191
+  ],
+  "collision_stage": 4,
+  "max_line_speed_m_s": 0.25,
+  "tool_output_voltage_v": 24,
+  "gripper": {
+    "online": false,
+    "enabled": false,
+    "opening_raw": 0,
+    "force_g": 0,
+    "temperature_c": 0,
+    "mode": 0,
+    "error": 0,
+    "timestamp_s": 339.1549293595
+  },
+  "gripper_observed": {
+    "arm_endpoint_joint_drift_deg": 0.0009999275207519531,
+    "opening_raw": [
+      0,
+      0
+    ],
+    "force_g": [
+      0,
+      0
+    ],
+    "modes": [
+      0
+    ],
+    "samples": [
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 339.04537521249995
+      },
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 339.10010382999997
+      },
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 339.1549293595
+      }
+    ]
+  }
+}

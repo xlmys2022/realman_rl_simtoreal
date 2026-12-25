@@ -1,0 +1,11 @@
+{
+  "timesteps": 8192,
+  "optimizer_steps": 320,
+  "parameter_hashes": {
+    "actor_mean": "4ddd5c1f57d9bec8436ed869e01d6b03f2a4d31f0dc14d2e067a85de5cfb6ed2",
+    "critic": "0004170fc37fcb02f5271a1d93ae1c4bd87bac529685ad75216319f36a7363be",
+    "all": "5b5e3dd670efc8e1544b2981d9a59b2bdcf9b601739495ac5c0f1ba8b5e2ca46"
+  },
+  "completed_update": true,
+  "config_sha256": "4b1eedb17036b090ef047fb7203c63d2cafcf27605e72731e659467e0a66d2f1"
+}

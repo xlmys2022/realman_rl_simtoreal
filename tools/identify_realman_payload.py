@@ -2,28 +2,43 @@
 """用 RML63II-6FB 原始六维力辨识末端静态质量和重心。"""
 
 import argparse
+import json
+import sys
 from collections import Counter
 from datetime import UTC, datetime
-import json
 from math import ceil, isfinite
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory, mkdtemp
 from time import monotonic, sleep, time_ns
 
 import numpy as np
 
-from realman_rl_simtoreal.apps.cli.real_hardware import add_arm_arguments, print_json
+from realman_rl_simtoreal import REAL_DATA, ROBOT_MODEL
+from realman_rl_simtoreal.control import euler_matrix, transform, validate_transform
 from realman_rl_simtoreal.hardware import HardwareError
-from realman_rl_simtoreal.hardware.realman import RealManArm
-from realman_rl_simtoreal.common.paths import OUTPUTS, ROBOT_MODEL
-from realman_rl_simtoreal.robot.model.geometry import euler_matrix, transform, validate_transform
-from realman_rl_simtoreal.common.artifacts import append_json, write_json
+from realman_rl_simtoreal.hardware.arm import RealManArm, add_arm_arguments
 
 
-OUTPUT_DIR = OUTPUTS / "calibration" / "force"
+def print_json(data):
+    print(json.dumps(data, ensure_ascii=False, allow_nan=False), flush=True)
+
+
+def write_json(path, value, *, ensure_ascii=True, allow_nan=False):
+    """Write an indented JSON document; compatibility callers specify their flags."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=ensure_ascii, allow_nan=allow_nan) + '\n')
+
+
+def append_json(path, value, *, ensure_ascii=True, allow_nan=False):
+    """Append one JSONL record without implicitly creating a missing experiment."""
+    with Path(path).open('a') as file:
+        file.write(json.dumps(value, ensure_ascii=ensure_ascii, allow_nan=allow_nan) + '\n')
+
+
+OUTPUT_DIR = REAL_DATA / "force"
 SCHEMA_VERSION = 1
-DEFAULT_GRAVITY = (0., 0., -9.80665)
+DEFAULT_GRAVITY = (0.0, 0.0, -9.80665)
 RAW_FORCE = "force_data"
 EXTERNAL_FORCE = "zero_force_data"
 FORCE_FRAMES = {
@@ -35,8 +50,8 @@ FORCE_FRAMES = {
 WRENCH_ORDER_UNITS = ("Fx [N]", "Fy [N]", "Fz [N]", "Mx [N·m]", "My [N·m]", "Mz [N·m]")
 MIN_SAMPLE_FRACTION = 0.75
 MAX_JOINT_SPAN_DEG = 0.1
-MIN_GRAVITY_SEPARATION_DEG = 10.
-MAX_DESIGN_CONDITION = 50.
+MIN_GRAVITY_SEPARATION_DEG = 10.0
+MAX_DESIGN_CONDITION = 50.0
 
 
 def finite_vector(values, size, label):
@@ -133,7 +148,7 @@ def session_geometry(session):
     validate_transform(transform(np.zeros(3), rotation), "法兰到传感器的旋转")
     gravity = finite_vector(session["gravity_base_m_s2"], 3, "gravity_base_m_s2")
     magnitude = np.linalg.norm(gravity)
-    if not isfinite(magnitude) or magnitude <= 0.:
+    if not isfinite(magnitude) or magnitude <= 0.0:
         raise ValueError("基座重力向量需要有限且非零的模长")
     return rotation, gravity, origin
 
@@ -157,7 +172,7 @@ def nearest_gravity_angle(gravity, previous):
         return None
     other = np.array([pose["gravity_sensor_m_s2"] for pose in previous])
     cosines = (other @ gravity) / (np.linalg.norm(other, axis=1) * np.linalg.norm(gravity))
-    return float(np.rad2deg(np.arccos(np.clip(cosines.max(), -1., 1.))))
+    return float(np.rad2deg(np.arccos(np.clip(cosines.max(), -1.0, 1.0))))
 
 
 def design_matrix(poses, gravity_magnitude):
@@ -184,9 +199,10 @@ def check_coverage(matrix):
 
 
 def new_session_dir(source):
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    root = OUTPUT_DIR if source == "realman" else REAL_DATA.parent / "outputs" / "force"
+    root.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    return Path(mkdtemp(prefix=f"{source}-{stamp}-", dir=OUTPUT_DIR))
+    return Path(mkdtemp(prefix=f"{source}-{stamp}-", dir=root))
 
 
 def collect(args):
@@ -249,13 +265,25 @@ def collect(args):
                     else:
                         accepted.append(summary)
                         group.append(summary)
-                append_json(path, {
-                    "record_type": "pose", "id": attempt, "role": role, "accepted": reason is None,
-                    "rejection_reason": reason, "quality": quality, "samples": samples,
-                }, ensure_ascii=False)
+                append_json(
+                    path,
+                    {
+                        "record_type": "pose",
+                        "id": attempt,
+                        "role": role,
+                        "accepted": reason is None,
+                        "rejection_reason": reason,
+                        "quality": quality,
+                        "samples": samples,
+                    },
+                    ensure_ascii=False,
+                )
                 outcome = f"需重采 · {reason}" if reason else f"已接收{label}姿态"
-                print(f"{outcome} · {quality['sample_count']} 个配对样本 · "
-                      f"{quality['actual_rate_hz']:.1f} Hz · 读取失败 {quality['read_failures']} 次", flush=True)
+                print(
+                    f"{outcome} · {quality['sample_count']} 个配对样本 · "
+                    f"{quality['actual_rate_hz']:.1f} Hz · 读取失败 {quality['read_failures']} 次",
+                    flush=True,
+                )
                 if len(group) < target:
                     continue
                 if role == "identification":
@@ -280,9 +308,12 @@ def read_session(path):
             if not isinstance(record, dict):
                 raise ValueError(f"{path} 第 {line_number} 行需要 JSON 对象")
             records.append(record)
-    if (not records or records[0].get("record_type") != "session"
-            or records[0].get("schema_version") != SCHEMA_VERSION
-            or records[0].get("data_source") not in ("realman", "synthetic")):
+    if (
+        not records
+        or records[0].get("record_type") != "session"
+        or records[0].get("schema_version") != SCHEMA_VERSION
+        or records[0].get("data_source") not in ("realman", "synthetic")
+    ):
         raise ValueError("缺少有效的采集会话头、版本或数据来源")
     session, *rows = records
     return session, rows
@@ -295,7 +326,7 @@ def pose_residuals(poses, predicted):
         "pose_count": len(poses),
         "force_rmse_n": float(np.sqrt(np.mean(residual[:, :3] ** 2))),
         "torque_rmse_nm": float(np.sqrt(np.mean(residual[:, 3:] ** 2))),
-        "axis_rmse": np.sqrt(np.mean(residual ** 2, axis=0)).tolist(),
+        "axis_rmse": np.sqrt(np.mean(residual**2, axis=0)).tolist(),
         "poses": [
             {**pose, "predicted_raw_wrench": expected.tolist(), "raw_wrench_residual": error.tolist()}
             for pose, expected, error in zip(poses, predicted, residual)
@@ -312,8 +343,13 @@ def identify(session, rows, requested_sign):
     seen = set()
     for row in rows:
         pose_id, role = row.get("id"), row.get("role")
-        if (row.get("record_type") != "pose" or type(pose_id) is not int or pose_id in seen
-                or role not in groups or type(row.get("accepted")) is not bool):
+        if (
+            row.get("record_type") != "pose"
+            or type(pose_id) is not int
+            or pose_id in seen
+            or role not in groups
+            or type(row.get("accepted")) is not bool
+        ):
             raise ValueError(f"无效或重复的姿态记录 {pose_id}")
         seen.add(pose_id)
         pose = {"id": pose_id, "role": role, "quality": row["quality"]}
@@ -333,8 +369,10 @@ def identify(session, rows, requested_sign):
     min_identification = max(3, session["target_counts"]["identification"])
     min_validation = max(1, session["target_counts"]["validation"])
     if len(fit_poses) < min_identification or len(validation_poses) < min_validation:
-        raise ValueError(f"有效姿态不足，辨识 {len(fit_poses)}/{min_identification}，"
-                         f"验证 {len(validation_poses)}/{min_validation}")
+        raise ValueError(
+            f"有效姿态不足，辨识 {len(fit_poses)}/{min_identification}，"
+            f"验证 {len(validation_poses)}/{min_validation}"
+        )
     matrix = design_matrix(fit_poses, gravity_magnitude)
     coverage = check_coverage(matrix)
     observed = np.array([pose["raw_median"] for pose in fit_poses])
@@ -347,7 +385,7 @@ def identify(session, rows, requested_sign):
         raise ValueError("原始力的重力分量无法与残差可靠区分，请检查通道、传感器坐标和静态采集记录")
     sign = (1 if signed_mass > 0 else -1) if requested_sign == "auto" else int(requested_sign)
     mass = sign * signed_mass
-    if mass <= 0.:
+    if mass <= 0.0:
         raise ValueError("按指定力旋量符号求得的质量为负，请检查坐标和 --wrench-sign")
     first_moment = sign * params[4:7] / gravity_magnitude
     center = first_moment / mass
@@ -371,8 +409,11 @@ def identify(session, rows, requested_sign):
         "center_of_mass_flange_m": center_flange,
         "raw_force_bias_sensor_n": params[1:4].tolist(),
         "raw_torque_bias_sensor_nm": params[7:10].tolist(),
-        "identification": {**coverage, "force_r_squared": float(1 - force_residual / force_variation),
-                           **pose_residuals(fit_poses, predicted)},
+        "identification": {
+            **coverage,
+            "force_r_squared": float(1 - force_residual / force_variation),
+            **pose_residuals(fit_poses, predicted),
+        },
         "validation": pose_residuals(validation_poses, validation_prediction),
         "rejected_poses": rejected,
     }
@@ -383,8 +424,11 @@ def fit(args):
     session, rows = read_session(path)
     result = identify(session, rows, args.wrench_sign)
     source = result["data_source"]
-    if (path.name == "samples.jsonl" and path.parent.parent == OUTPUT_DIR.resolve()
-            and path.parent.name.startswith(source + "-")):
+    if (
+        path.name == "samples.jsonl"
+        and path.parent.parent == OUTPUT_DIR.resolve()
+        and path.parent.name.startswith(source + "-")
+    ):
         folder = path.parent
     else:
         folder = new_session_dir(source)
@@ -395,13 +439,15 @@ def fit(args):
         write_json(staged, result, ensure_ascii=False)
         staged.replace(result_path)
     print(f"辨识结果 [{source}] · {result_path}", flush=True)
-    print_json({
-        "mass_kg": result["mass_kg"],
-        "center_of_mass_sensor_m": result["center_of_mass_sensor_m"],
-        "wrench_sign": result["wrench_sign"],
-        "validation_force_rmse_n": result["validation"]["force_rmse_n"],
-        "validation_torque_rmse_nm": result["validation"]["torque_rmse_nm"],
-    })
+    print_json(
+        {
+            "mass_kg": result["mass_kg"],
+            "center_of_mass_sensor_m": result["center_of_mass_sensor_m"],
+            "wrench_sign": result["wrench_sign"],
+            "validation_force_rmse_n": result["validation"]["force_rmse_n"],
+            "validation_torque_rmse_nm": result["validation"]["torque_rmse_nm"],
+        }
+    )
     return 0
 
 
@@ -412,39 +458,61 @@ def synthetic_session(*, noisy=False, sign=1):
     bias = np.array([0.38, -0.21, 0.14, 0.020, -0.013, 0.034])
     rotation = euler_matrix([0.13, -0.27, 0.31])
     session = {
-        "record_type": "session", "schema_version": SCHEMA_VERSION, "data_source": "synthetic",
-        "robot_model": ROBOT_MODEL, "gravity_base_m_s2": DEFAULT_GRAVITY,
-        "R_flange_sensor": rotation.tolist(), "sensor_origin_flange_m": [0.001, -0.002, -0.01],
+        "record_type": "session",
+        "schema_version": SCHEMA_VERSION,
+        "data_source": "synthetic",
+        "robot_model": ROBOT_MODEL,
+        "gravity_base_m_s2": DEFAULT_GRAVITY,
+        "R_flange_sensor": rotation.tolist(),
+        "sensor_origin_flange_m": [0.001, -0.002, -0.01],
         "target_counts": {"identification": 6, "validation": 2},
         "wrench_order_units": WRENCH_ORDER_UNITS,
     }
-    rpy_list = [(0., 0., 0.), (np.pi, 0., 0.), (np.pi/2, 0., 0.), (-np.pi/2, 0., 0.),
-                (0., np.pi/2, 0.), (0., -np.pi/2, 0.), (0.62, 0.74, 0.35), (-0.82, -0.48, -1.2)]
+    rpy_list = [
+        (0.0, 0.0, 0.0),
+        (np.pi, 0.0, 0.0),
+        (np.pi / 2, 0.0, 0.0),
+        (-np.pi / 2, 0.0, 0.0),
+        (0.0, np.pi / 2, 0.0),
+        (0.0, -np.pi / 2, 0.0),
+        (0.62, 0.74, 0.35),
+        (-0.82, -0.48, -1.2),
+    ]
     rows = []
     for pose_id, rpy in enumerate(rpy_list, 1):
         base_sensor = euler_matrix(rpy)
-        base_flange = transform([0.3, 0., 0.43], base_sensor @ rotation.T).tolist()
+        base_flange = transform([0.3, 0.0, 0.43], base_sensor @ rotation.T).tolist()
         weight = mass * (base_sensor.T @ DEFAULT_GRAVITY)
         wrench = np.tile(bias + sign * np.r_[weight, np.cross(center, weight)], (100, 1))
         if noisy:
             wrench += rng.normal(scale=[0.10] * 3 + [0.004] * 3, size=wrench.shape)
-            wrench[::19] += [15., -12., 17., 0.5, -0.4, 0.6]
-        rows.append({
-            "record_type": "pose", "id": pose_id, "role": "identification" if pose_id <= 6 else "validation",
-            "accepted": True, "quality": {"sample_count": 100},
-            "samples": [
-                {RAW_FORCE: value.tolist(), EXTERNAL_FORCE: [0.] * 6,
-                 "T_base_flange": base_flange, "arm_error_codes": []}
-                for value in wrench
-            ],
-        })
+            wrench[::19] += [15.0, -12.0, 17.0, 0.5, -0.4, 0.6]
+        rows.append(
+            {
+                "record_type": "pose",
+                "id": pose_id,
+                "role": "identification" if pose_id <= 6 else "validation",
+                "accepted": True,
+                "quality": {"sample_count": 100},
+                "samples": [
+                    {
+                        RAW_FORCE: value.tolist(),
+                        EXTERNAL_FORCE: [0.0] * 6,
+                        "T_base_flange": base_flange,
+                        "arm_error_codes": [],
+                    }
+                    for value in wrench
+                ],
+            }
+        )
     return session, rows, mass, center, bias
 
 
 def self_test():
     reports = {}
     for name, noisy, sign, mass_tol, center_tol in (
-        ("exact", False, 1, 1e-12, 1e-12), ("noise_and_outliers", True, -1, 0.010, 0.002)
+        ("exact", False, 1, 1e-12, 1e-12),
+        ("noise_and_outliers", True, -1, 0.010, 0.002),
     ):
         session, rows, mass, center, bias = synthetic_session(noisy=noisy, sign=sign)
         result = identify(session, rows, "auto")
@@ -456,18 +524,19 @@ def self_test():
         if mass_error > mass_tol or center_error > center_tol or result["wrench_sign"] != sign:
             raise ValueError(f"合成数据参数恢复失败 · {name}")
         reports[name] = {
-            "mass_error_kg": mass_error, "center_error_m": center_error,
+            "mass_error_kg": mass_error,
+            "center_error_m": center_error,
             "validation_force_rmse_n": result["validation"]["force_rmse_n"],
             "validation_torque_rmse_nm": result["validation"]["torque_rmse_nm"],
         }
 
     for sample in rows[-1]["samples"]:
-        sample[RAW_FORCE][0] += 5.
+        sample[RAW_FORCE][0] += 5.0
     changed_validation = identify(session, rows, "auto")
     np.testing.assert_equal(changed_validation["mass_kg"], result["mass_kg"])
     np.testing.assert_equal(changed_validation["center_of_mass_sensor_m"], result["center_of_mass_sensor_m"])
     np.testing.assert_equal(changed_validation["identification"], result["identification"])
-    if changed_validation["validation"]["force_rmse_n"] <= 1.:
+    if changed_validation["validation"]["force_rmse_n"] <= 1.0:
         raise ValueError("合成数据独立验证未检出验证姿态的扰动")
     same_direction = [{"gravity_sensor_m_s2": DEFAULT_GRAVITY}] * 6
     try:
@@ -491,19 +560,39 @@ def main(argv=None):
     add_arm_arguments(capture, required=True)
     capture.add_argument("--poses", type=int, default=6, help="辨识姿态数（默认 6，最少 3）")
     capture.add_argument("--validation-poses", type=int, default=2, help="独立验证姿态数（默认 2，最少 1）")
-    capture.add_argument("--duration", type=float, default=5., help="每个姿态的采集时长（秒，默认 5）")
-    capture.add_argument("--rate", type=float, default=20., help="配对查询的目标频率（Hz，默认 20）")
-    capture.add_argument("--gravity-base", type=float, nargs=3, metavar=("GX", "GY", "GZ"),
-                         default=DEFAULT_GRAVITY,
-                         help="基座系重力向量（m/s²，默认 0 0 -9.80665）")
-    capture.add_argument("--sensor-rpy-deg", type=float, nargs=3, metavar=("R", "P", "Y"), default=(0., 0., 0.),
-                         help="传感器相对法兰的固定轴 XYZ 旋转（度，默认轴向对齐）")
-    capture.add_argument("--sensor-origin-flange-m", type=float, nargs=3, metavar=("X", "Y", "Z"),
-                         help="传感器测量原点在法兰系的位置（m），用于额外输出法兰系重心")
+    capture.add_argument("--duration", type=float, default=5.0, help="每个姿态的采集时长（秒，默认 5）")
+    capture.add_argument("--rate", type=float, default=20.0, help="配对查询的目标频率（Hz，默认 20）")
+    capture.add_argument(
+        "--gravity-base",
+        type=float,
+        nargs=3,
+        metavar=("GX", "GY", "GZ"),
+        default=DEFAULT_GRAVITY,
+        help="基座系重力向量（m/s²，默认 0 0 -9.80665）",
+    )
+    capture.add_argument(
+        "--sensor-rpy-deg",
+        type=float,
+        nargs=3,
+        metavar=("R", "P", "Y"),
+        default=(0.0, 0.0, 0.0),
+        help="传感器相对法兰的固定轴 XYZ 旋转（度，默认轴向对齐）",
+    )
+    capture.add_argument(
+        "--sensor-origin-flange-m",
+        type=float,
+        nargs=3,
+        metavar=("X", "Y", "Z"),
+        help="传感器测量原点在法兰系的位置（m），用于额外输出法兰系重心",
+    )
     solve = commands.add_parser("fit", help="从采集文件离线拟合并计算独立姿态残差")
     solve.add_argument("--input", type=Path, required=True, help="采集会话的 samples.jsonl")
-    solve.add_argument("--wrench-sign", choices=("auto", "1", "-1"), default="auto",
-                       help="原始力旋量相对重力模型的公共符号（默认由辨识姿态的力斜率确定）")
+    solve.add_argument(
+        "--wrench-sign",
+        choices=("auto", "1", "-1"),
+        default="auto",
+        help="原始力旋量相对重力模型的公共符号（默认由辨识姿态的力斜率确定）",
+    )
     commands.add_parser("self-test", help="用带真值的合成数据验证参数恢复和独立验证")
     args = parser.parse_args(argv)
 

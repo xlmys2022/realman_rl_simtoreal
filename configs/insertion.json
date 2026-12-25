@@ -1,0 +1,39 @@
+{
+  "environment": {
+    "physics_timestep": 0.001,
+    "control_period": 0.05,
+    "tcp_request_speed_limit_m_s": 0.047,
+    "joint_step": 0.00872,
+    "cartesian_smoothing": 1.0,
+    "max_reference_lag": 0.005,
+    "max_rotation_lag": 0.045,
+    "workspace_low": [
+      0.305,
+      -0.04,
+      0.7925000000000001
+    ],
+    "workspace_high": [
+      0.395,
+      0.04,
+      0.885
+    ],
+    "hold_seconds": 0.5,
+    "max_steps": 160,
+    "uncertainty": 4,
+    "observation_mode": "initial_only",
+    "history_steps": 16
+  },
+  "n_envs": 12,
+  "steps": 36864,
+  "seed": 4127,
+  "ppo": {
+    "learning_rate": 0.0002,
+    "n_steps": 128,
+    "batch_size": 128,
+    "n_epochs": 6,
+    "target_kl": 0.018,
+    "gamma": 0.99,
+    "gae_lambda": 0.95,
+    "clip_range": 0.2
+  }
+}

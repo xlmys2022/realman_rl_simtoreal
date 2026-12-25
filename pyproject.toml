@@ -5,10 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "realman_rl_simtoreal"
 version = "0.1.0"
-description = "RML63 visual PPO grasping in MuJoCo and staged RealMan deployment"
+description = "RealMan Reach, Lift and Insertion with MuJoCo and SB3 PPO"
 readme = "README.md"
 requires-python = ">=3.11"
-dynamic = ["dependencies", "optional-dependencies"]
+dynamic = ["dependencies"]
+
+[project.optional-dependencies]
+hardware = ["pyrealsense2==2.59.2.11152", "Robotic_Arm==1.1.7"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -17,9 +20,3 @@ namespaces = false
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
-
-[tool.setuptools.dynamic.optional-dependencies]
-vendor = {file = ["requirements-vendor.txt"]}
-rl = {file = ["requirements-rl.txt"]}
-vision = {file = ["requirements-vision.txt"]}
-hardware = {file = ["requirements-hardware.txt", "requirements-vendor.txt", "requirements-vision.txt"]}

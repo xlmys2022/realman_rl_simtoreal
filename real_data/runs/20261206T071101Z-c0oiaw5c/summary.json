@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "started_at_utc": "2026-12-06T07:11:01.458110+00:00",
+  "status": "failed",
+  "stages": [
+    {
+      "stage": "configuration",
+      "monotonic_s": 14021.241076784
+    },
+    {
+      "stage": "site_validated",
+      "monotonic_s": 14023.0266766,
+      "command": "ppo",
+      "profile": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/deployment.json",
+      "site": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/workcell/grasp_site.onsite_grasp_lift_20261127.json",
+      "observation_site": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/workcell/grasp_site.onsite_pregrasp_20261127.json",
+      "prepare_site": null,
+      "gripper_calibration": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/calibration/gripper_gap.onsite_ppo.json",
+      "auto_prepare_observation": true,
+      "release_at_table": false,
+      "prepare_from_zero": false,
+      "resume_from_zero_path": false,
+      "calibration": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/calibration/calibration.20261127.json",
+      "calibration_sha256": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26",
+      "checkpoint_sha256": "b6040cdc743306329d552164b8263dac1af57b4ceaa9d2cab64dc4fe9a2d205e",
+      "reach_checkpoint_sha256": "2c2c7427539a3aff836982363a4db6a97b1c1fdd96df37bb987bf474b9aea051",
+      "observation_tcp_base_m": [
+        0.3165687011,
+        -0.0091145948,
+        0.045963560999999986
+      ],
+      "pregrasp_tcp_z_base_m": -0.00605,
+      "planar_workspace_base_m": {
+        "center_m": [
+          0.33423,
+          -0.00965
+        ],
+        "radius_m": 0.02
+      },
+      "control_period_s": 0.1,
+      "max_skipped_cycles": 1,
+      "approved_site_stage": "lift",
+      "scope": "ppo_execution_requested",
+      "motion_enabled": true
+    },
+    {
+      "stage": "connect_controller",
+      "monotonic_s": 14023.027123009,
+      "controller_ip": "192.168.1.18",
+      "motion_enabled": true
+    },
+    {
+      "stage": "traditional_route_preflight",
+      "monotonic_s": 14023.123089137
+    },
+    {
+      "stage": "observation_route_planned",
+      "monotonic_s": 14023.223096766,
+      "preparation": "direct",
+      "start_joint_deg": [
+        -5.586999893188477,
+        5.353000164031982,
+        97.39900207519531,
+        0.8429999947547913,
+        77.18099975585938,
+        -98.51399993896484
+      ],
+      "start_tcp_base_m": [
+        0.3286698181691323,
+        -0.02655540997805867,
+        0.005488625856009899
+      ],
+      "gripper": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 1001,
+        "force_g": 4,
+        "temperature_c": 26,
+        "mode": 1,
+        "error": 0,
+        "timestamp_s": 14023.216589700001
+      },
+      "waypoints_joint_deg": [
+        [
+          -2.688,
+          1.259,
+          95.733,
+          0.854,
+          82.904,
+          -95.506
+        ]
+      ],
+      "speed_pct": 2,
+      "max_tcp_speed_m_s": 0.1,
+      "workspace_min_m": [
+        0.3115687011044155,
+        -0.03155541019318539,
+        0.0004886260095742266
+      ],
+      "workspace_max_m": [
+        0.33366981997482664,
+        -0.004114594762434591,
+        0.050963561035843645
+      ]
+    },
+    {
+      "stage": "traditional_to_observation",
+      "monotonic_s": 14023.223486296
+    }
+  ],
+  "stage": "traditional_to_observation",
+  "finished_at_utc": "2026-12-06T07:11:30.112676+00:00",
+  "events": {
+    "confirmation_requested": 1,
+    "confirmation_answered": 1
+  },
+  "pair_latency": null,
+  "arm_ack_latency": null,
+  "jaw_ack_latency": null,
+  "error": "未获人工确认 · prepare_observation",
+  "error_type": "MotionSafetyError"
+}

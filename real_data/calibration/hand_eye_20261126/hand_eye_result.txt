@@ -1,0 +1,32 @@
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/1.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/2.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/3.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/4.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/5.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/6.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/7.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/8.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/9.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/10.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/11.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/12.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/13.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/14.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/15.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/16.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/17.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/18.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/19.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 读 eye_hand_data/data20261126/20.jpg
+2026-11-26 16:15:36 - __main__ - INFO: 旋转矩阵是:
+ [[-0.01227242 -0.99952107 -0.02840804]
+ [ 0.99985857 -0.01193994 -0.01184416]
+ [ 0.0114993  -0.02854938  0.99952624]]
+2026-11-26 16:15:36 - __main__ - INFO: 平移向量是:
+ [[ 0.08198574]
+ [-0.04459602]
+ [-0.26746293]]
+2026-11-26 16:15:36 - __main__ - INFO: 四元数是：
+ [-0.00594298 -0.01419727  0.71129083  0.7027293 ]
+['data20261126']
+-----------------------------------------------------

@@ -1,12 +1,13 @@
-"""低速直线调试所需的现场安全边界。"""
+"""工位限界、速度保护与装配碰撞预测。"""
 
 from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
 
-from ..robot.model.geometry import validate_transform
 from . import HardwareError, HardwareTimeout
+from ..control import LINK_X, LINK_Z, MAX_WIDTH, SIGNS, validate_transform, width_to_angle
+from ..simulation import TabletopModel, initialize
 
 
 class MotionSafetyError(HardwareError):
@@ -16,7 +17,7 @@ class MotionSafetyError(HardwareError):
 class MotionSpeedMonitor:
     """用控制器查询窗口估算真实位移率，降低回包抖动引起的尖峰。"""
 
-    window_s = .12
+    window_s = 0.12
 
     def __init__(self, linear_limit_m_s, joint_limit_deg_s):
         self.linear_limit_m_s = linear_limit_m_s
@@ -24,22 +25,24 @@ class MotionSpeedMonitor:
         self._samples = deque()
 
     def observe(self, state, tcp):
-        if self._samples and (state.request_start_s < self._samples[-1][0].request_end_s
-                              or state.timestamp_s <= self._samples[-1][0].timestamp_s):
+        if self._samples and (
+            state.request_start_s < self._samples[-1][0].request_end_s
+            or state.timestamp_s <= self._samples[-1][0].timestamp_s
+        ):
             raise HardwareTimeout('机械臂回读时间倒序')
-        while (len(self._samples) > 1
-               and state.request_end_s - self._samples[1][0].request_start_s >= self.window_s):
+        while len(self._samples) > 1 and state.request_end_s - self._samples[1][0].request_start_s >= self.window_s:
             self._samples.popleft()
         if self._samples:
             anchor, anchor_tcp = self._samples[0]
             span = max(self.window_s, state.request_end_s - anchor.request_start_s)
             tcp_travel = np.linalg.norm(tcp - anchor_tcp)
-            if tcp_travel > self.linear_limit_m_s * span + .0001:
+            if tcp_travel > self.linear_limit_m_s * span + 0.0001:
                 rate = tcp_travel / span
-                raise MotionSafetyError(f'实测 TCP 线速度超出现场限值 · {rate * 1000:.2f}/'
-                                        f'{self.linear_limit_m_s * 1000:g} mm/s')
+                raise MotionSafetyError(
+                    f'实测 TCP 线速度超出现场限值 · {rate * 1000:.2f}/' f'{self.linear_limit_m_s * 1000:g} mm/s'
+                )
             travel = abs(state.joint_deg - anchor.joint_deg)
-            axes = np.flatnonzero(travel > self.joint_limit_deg_s * span + .03)
+            axes = np.flatnonzero(travel > self.joint_limit_deg_s * span + 0.03)
             if axes.size:
                 axis = axes[0]
                 limit = np.broadcast_to(self.joint_limit_deg_s, travel.shape)[axis]
@@ -63,8 +66,7 @@ class MotionLimits:
     def __post_init__(self):
         low = np.asarray(self.workspace_min_m, dtype=float)
         high = np.asarray(self.workspace_max_m, dtype=float)
-        if (low.shape != (3,) or high.shape != (3,) or not np.isfinite([low, high]).all()
-                or np.any(low >= high)):
+        if low.shape != (3,) or high.shape != (3,) or not np.isfinite([low, high]).all() or np.any(low >= high):
             raise ValueError("工作空间需要三轴有限且有序的基座系边界（m）")
         if type(self.max_speed_pct) is not int or not 1 <= self.max_speed_pct <= 100:
             raise ValueError("max_speed_pct 必须为 1–100 的整数")
@@ -113,8 +115,12 @@ class GripperOpeningLimits:
         if type(self.open_speed_raw) is not int or not 1 <= self.open_speed_raw <= 1000:
             raise ValueError("open_speed_raw 必须为 SDK 支持的 1–1000 整数")
         value = self.open_feedback_raw
-        if (not isinstance(value, (list, tuple)) or len(value) != 2
-                or any(type(v) is not int for v in value) or not 0 <= value[0] <= value[1]):
+        if (
+            not isinstance(value, (list, tuple))
+            or len(value) != 2
+            or any(type(v) is not int for v in value)
+            or not 0 <= value[0] <= value[1]
+        ):
             raise ValueError("open_feedback_raw 需要两个现场实测的有序整数")
         object.__setattr__(self, "open_feedback_raw", tuple(value))
         timeout = self.completion_timeout_s
@@ -144,12 +150,60 @@ class GripperLimits:
                 raise ValueError(f"{name} 必须为 SDK 支持的 {low}–{high} 整数")
         for name, minimum in (("held_feedback_raw", 0), ("held_force_g", 1)):
             value = getattr(self, name)
-            if (not isinstance(value, (list, tuple)) or len(value) != 2
-                    or any(type(v) is not int for v in value) or not minimum <= value[0] <= value[1]):
+            if (
+                not isinstance(value, (list, tuple))
+                or len(value) != 2
+                or any(type(v) is not int for v in value)
+                or not minimum <= value[0] <= value[1]
+            ):
                 raise ValueError(f"{name} 需要两个现场实测的有序整数")
             object.__setattr__(self, name, tuple(value))
         empty = self.empty_closed_feedback_raw
         # 空夹实测可越过名义零位。保留有符号读回，只核对三种状态的开口顺序。
-        if (type(empty) is not int or empty >= self.held_feedback_raw[0]
-                or self.held_feedback_raw[1] >= self.open_feedback_raw[0]):
+        if (
+            type(empty) is not int
+            or empty >= self.held_feedback_raw[0]
+            or self.held_feedback_raw[1] >= self.open_feedback_raw[0]
+        ):
             raise ValueError("空夹闭合、实物夹持、张满反馈必须能相互区分")
+
+
+class WorkcellCollision(TabletopModel):
+    """从实测装配构造无虚拟工件的工位碰撞预测，和仿真执行各自持有模型数据。"""
+
+    def __init__(self, config):
+        super().__init__(config)
+        self.data = initialize(self.model)
+        # 现场方块由视觉独立验收，模型中的虚拟方块移出工位。
+        self.data.qpos[self.object_qadr : self.object_qadr + 2] = (10.0, 10.0)
+        self._finger_qadr = [int(self.model.joint(name).qposadr[0]) for name in SIGNS]
+        self._finger_signs = np.array(list(SIGNS.values()))
+
+    def set_jaw_width(self, width_m):
+        # 实测张满可超出仿真执行器行程，静态预测按同一连杆几何放置碰撞体。
+        angle = (
+            width_to_angle(width_m)
+            if width_m <= MAX_WIDTH
+            else np.arctan2(LINK_X, LINK_Z) + np.arcsin((width_m / 2 - LINK_X) / np.hypot(LINK_X, LINK_Z))
+        )
+        self.data.qpos[self._finger_qadr] = self._finger_signs * angle
+
+    def segment_rejection(self, start_rad, target_rad, current_gap_m, requested_gap_m):
+        """按原端点和中点采样关节段及夹距，返回首个碰撞保护原因。"""
+        widths = (
+            (current_gap_m,)
+            if requested_gap_m == current_gap_m
+            else (current_gap_m, (current_gap_m + requested_gap_m) / 2, requested_gap_m)
+        )
+        joints = (
+            (start_rad,)
+            if np.array_equal(start_rad, target_rad)
+            else (start_rad, (start_rad + target_rad) / 2, target_rad)
+        )
+        for gap in widths:
+            self.set_jaw_width(gap)
+            for joint in joints:
+                safe, reason = self.reference_is_safe(joint, held=False)
+                if not safe:
+                    return reason
+        return None

@@ -1,0 +1,213 @@
+{
+  "schema": 1,
+  "started_at_utc": "2026-12-06T07:00:47.197595+00:00",
+  "status": "failed",
+  "stages": [
+    {
+      "stage": "configuration",
+      "monotonic_s": 13406.981154677
+    },
+    {
+      "stage": "site_validated",
+      "monotonic_s": 13408.851175628,
+      "command": "ppo",
+      "profile": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/deployment.json",
+      "site": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/workcell/grasp_site.onsite_grasp_lift_20261127.json",
+      "observation_site": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/workcell/grasp_site.onsite_pregrasp_20261127.json",
+      "prepare_site": null,
+      "gripper_calibration": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/calibration/gripper_gap.onsite_ppo.json",
+      "auto_prepare_observation": true,
+      "release_at_table": false,
+      "prepare_from_zero": true,
+      "resume_from_zero_path": false,
+      "calibration": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/calibration/calibration.20261127.json",
+      "calibration_sha256": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26",
+      "checkpoint_sha256": "b6040cdc743306329d552164b8263dac1af57b4ceaa9d2cab64dc4fe9a2d205e",
+      "reach_checkpoint_sha256": "2c2c7427539a3aff836982363a4db6a97b1c1fdd96df37bb987bf474b9aea051",
+      "observation_tcp_base_m": [
+        0.3165687011,
+        -0.0091145948,
+        0.045963560999999986
+      ],
+      "pregrasp_tcp_z_base_m": -0.00605,
+      "planar_workspace_base_m": {
+        "center_m": [
+          0.33423,
+          -0.00965
+        ],
+        "radius_m": 0.02
+      },
+      "control_period_s": 0.1,
+      "max_skipped_cycles": 1,
+      "approved_site_stage": "lift",
+      "scope": "ppo_execution_requested",
+      "motion_enabled": true
+    },
+    {
+      "stage": "connect_controller",
+      "monotonic_s": 13408.851519053,
+      "controller_ip": "192.168.1.18",
+      "motion_enabled": true
+    },
+    {
+      "stage": "traditional_route_preflight",
+      "monotonic_s": 13408.980969885
+    },
+    {
+      "stage": "observation_route_planned",
+      "monotonic_s": 13409.085141833,
+      "preparation": "zero_joint_path",
+      "start_joint_deg": [
+        0.0,
+        0.0010000000474974513,
+        0.0,
+        0.0010000000474974513,
+        -0.0010000000474974513,
+        -0.0020000000949949026
+      ],
+      "start_tcp_base_m": [
+        -0.01698630382445465,
+        -1.1825251766408973e-10,
+        1.3451988005384914
+      ],
+      "gripper": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 1001,
+        "force_g": 4,
+        "temperature_c": 26,
+        "mode": 1,
+        "error": 0,
+        "timestamp_s": 13409.056918251
+      },
+      "waypoints_joint_deg": [
+        [
+          -2.688,
+          1.259,
+          95.733,
+          0.854,
+          82.904,
+          -95.506
+        ]
+      ],
+      "speed_pct": 2,
+      "max_tcp_speed_m_s": 0.1,
+      "workspace_min_m": [
+        -0.021986299175230033,
+        -0.0224578489485,
+        0.04096356103584365
+      ],
+      "workspace_max_m": [
+        0.6748725025295125,
+        0.005001994248126505,
+        1.350198795603196
+      ]
+    },
+    {
+      "stage": "traditional_to_observation",
+      "monotonic_s": 13409.085606797
+    },
+    {
+      "stage": "observation_pose",
+      "monotonic_s": 13456.621111267,
+      "status": "ppo_start_prepared",
+      "tcp_base_m": [
+        0.315988586297779,
+        -0.009094787597344068,
+        0.045722228130503584
+      ],
+      "joints_deg": [
+        -2.687000036239624,
+        1.2599999904632568,
+        95.76699829101562,
+        0.8519999980926514,
+        82.94499969482422,
+        -95.54299926757812
+      ],
+      "preparation": "zero_joint_path",
+      "gripper": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 834,
+        "force_g": 4,
+        "temperature_c": 26,
+        "mode": 2,
+        "error": 0,
+        "timestamp_s": 13456.607472678501
+      },
+      "gripper_width_m": 0.05995261845386533
+    },
+    {
+      "stage": "observation_preflight",
+      "monotonic_s": 13456.621907581
+    },
+    {
+      "stage": "awaiting_ppo_confirmation",
+      "monotonic_s": 13461.694899382,
+      "cube_center_base_m": [
+        0.3309876024723053,
+        -0.025131501257419586,
+        -0.027701451014861427
+      ],
+      "pregrasp_tcp_base_m": [
+        0.3309876024723053,
+        -0.025131501257419586,
+        -0.00605
+      ],
+      "grasp_tcp_base_m": [
+        0.3309876024723053,
+        -0.025131501257419586,
+        -0.02605
+      ],
+      "lift_tcp_base_m": [
+        0.3309876024723053,
+        -0.025131501257419586,
+        0.003949999999999999
+      ]
+    },
+    {
+      "stage": "ppo_reach",
+      "monotonic_s": 13469.70475199,
+      "target_tcp_base_m": [
+        0.3309876024723053,
+        -0.025131501257419586,
+        -0.00605
+      ],
+      "max_policy_steps": 1000
+    }
+  ],
+  "stage": "ppo_reach",
+  "finished_at_utc": "2026-12-06T07:03:30.685981+00:00",
+  "events": {
+    "confirmation_requested": 3,
+    "confirmation_answered": 3,
+    "traditional_arm_command": 1,
+    "arm_ack": 312,
+    "traditional_segment_arrived": 1,
+    "feedback": 967,
+    "vision_preflight": 2,
+    "policy_request": 965,
+    "jaw_request_limited": 964,
+    "arm_command": 311,
+    "arm_request_limited": 698,
+    "feedback_missed": 35,
+    "arm_segment_settled": 43,
+    "command_deferred": 2,
+    "stop_requested": 1,
+    "stop_confirmed": 1,
+    "control_rejected": 1
+  },
+  "pair_latency": {
+    "p50_s": 0.011364866000803886,
+    "p95_s": 0.018070536501181778,
+    "max_s": 0.058819854999455856
+  },
+  "arm_ack_latency": {
+    "p50_s": 0.0065678834998834645,
+    "p95_s": 0.010861781000221527,
+    "max_s": 0.015011483999842312
+  },
+  "jaw_ack_latency": null,
+  "error": "PPO Reach 未在时限内停稳到达预夹取位 · TCP 距目标 4.86 mm",
+  "error_type": "HardwareTimeout"
+}

@@ -1,0 +1,43 @@
+Offline FK; 0 simulation steps. The SDK rows use nominal model dimensions.
+p: metres, R: frame-to-base. Errors: SO(3) angle, not Euler subtraction.
+Numerical criterion: 0.01 mm / 0.001 deg; not real-arm accuracy.
+
+RM_MODEL_RM_63_II_E (3) / RM_MODEL_RM_ISF_E (3); SDK 1.1.7, algorithm 1.6.3-48513146
+Retrieved MDH: {'d': [0.1720000058412552, 0.0, 0.0, 0.4050000011920929, 0.0, 0.13230000436306], 'a': [0.0, -0.0860000029206276, 0.3799999952316284, 0.0689999982714653, 0.0, 0.0], 'alpha': [0.0, -90.0, 0.0, 90.0, -90.0, -90.0], 'offset': [0.0, -90.0, 90.0, 0.0, 180.0, 180.0]}
+pose                MuJoCo base xyz [m]                   SDK base xyz [m]                      dp_mm    dR_deg   relative_mm  relative_deg
+home                [-1.15884076e-02 -1.10619847e-17  1.03043717e+00] [-0.01153847  0.          1.03052378]    0.099974  0.000005     0.000000     0.000000
+J1_plus_3deg        [-1.15725260e-02 -6.06490391e-04  1.03043717e+00] [-1.15226284e-02 -6.03876542e-04  1.03052378e+00]  0.099987  0.000006     0.002614     0.000004
+J2_plus_3deg        [3.32367441e-02 1.80057358e-17 1.02536631e+00] [0.03329121 0.         1.02545011]       0.099943  0.000006     0.005322     0.000002
+J3_plus_3deg        [1.43703374e-02 1.01916912e-16 1.01905370e+00] [0.01442473 0.         1.0191375 ]       0.099906  0.000007     0.005259     0.000006
+J4_plus_3deg        [-0.01164943  0.00236637  1.03044793]   [-0.01159953  0.00236816  1.03053451]    0.099942  0.000005     0.001791     0.000001
+J5_plus_3deg        [-5.68712712e-03 -1.10619847e-17  1.02682086e+00] [-0.00563272  0.          1.0269047 ]    0.099947  0.000005     0.005254     0.000001
+J6_plus_3deg        [-1.15884076e-02 -1.10619847e-17  1.03043717e+00] [-0.01153847  0.          1.03052378]    0.099974  0.000004     0.000000     0.000005
+combined            [-2.59962674e-02 -1.56198307e-04  1.02682114e+00] [-2.59477943e-02 -1.53936679e-04  1.02690864e+00]  0.100048  0.000012     0.002838     0.000010
+diverse_fk_only     [-0.12121842 -0.02445685  0.91343241]   [-0.12116174 -0.02440616  0.91349739]    0.100021  0.000009     0.055523     0.000014
+common_wrist: max 0.000100 mm / 0.000012 deg; within criterion=True
+home_left_validation: max 0.055523 mm / 0.000014 deg; within criterion=False
+home_right_validation: max 0.000110 mm / 0.000014 deg; within criterion=True
+sdk_mdh_audit: max 0.000103 mm / 0.000012 deg; within criterion=True
+sdk_euler_audit: max 0.000000 mm / 0.000006 deg; within criterion=True
+[MISMATCH] Nominal SDK dimensions are compared at the flange without a fitted transform.
+
+RM_MODEL_RM_63_III_E (4) / RM_MODEL_RM_ISF_E (3); SDK 1.1.7, algorithm 1.6.3-48513146
+Retrieved MDH: {'d': [0.16249999403953552, 0.0, 0.0, 0.4050000011920929, 0.0, 0.13230000436306], 'a': [0.0, -0.0860000029206276, 0.3799999952316284, 0.0689999982714653, 0.0, 0.0], 'alpha': [0.0, -90.0, 0.0, 90.0, -90.0, -90.0], 'offset': [0.0, -90.0, 90.0, 0.0, 180.0, 180.0]}
+pose                MuJoCo base xyz [m]                   SDK base xyz [m]                      dp_mm    dR_deg   relative_mm  relative_deg
+home                [-1.15884076e-02 -1.10619847e-17  1.03043717e+00] [-0.01153847  0.          1.02102375]    9.413552  0.000005     0.000000     0.000000
+J1_plus_3deg        [-1.15725260e-02 -6.06490391e-04  1.03043717e+00] [-1.15226284e-02 -6.03876542e-04  1.02102375e+00]  9.413552  0.000006     0.002614     0.000004
+J2_plus_3deg        [3.32367441e-02 1.80057358e-17 1.02536631e+00] [0.03329121 0.         1.01595008]       9.416384  0.000006     0.005322     0.000002
+J3_plus_3deg        [1.43703374e-02 1.01916912e-16 1.01905370e+00] [0.01442473 0.         1.00963759]       9.416261  0.000007     0.005197     0.000006
+J4_plus_3deg        [-0.01164943  0.00236637  1.03044793]   [-0.01159953  0.00236816  1.02103448]    9.413583  0.000005     0.001791     0.000001
+J5_plus_3deg        [-5.68712712e-03 -1.10619847e-17  1.02682086e+00] [-0.00563272  0.          1.01740468]    9.416342  0.000005     0.005254     0.000001
+J6_plus_3deg        [-1.15884076e-02 -1.10619847e-17  1.03043717e+00] [-0.01153847  0.          1.02102375]    9.413552  0.000004     0.000000     0.000005
+combined            [-2.59962674e-02 -1.56198307e-04  1.02682114e+00] [-2.59477943e-02 -1.53936679e-04  1.01740861e+00]  9.412660  0.000012     0.002838     0.000010
+diverse_fk_only     [-0.12121842 -0.02445685  0.91343241]   [-0.12116174 -0.02440616  0.90399736]    9.435356  0.000009     0.055523     0.000014
+common_wrist: max 9.500094 mm / 0.000012 deg; within criterion=False
+home_left_validation: max 0.055523 mm / 0.000014 deg; within criterion=False
+home_right_validation: max 4.128319 mm / 0.000014 deg; within criterion=False
+sdk_mdh_audit: max 0.000088 mm / 0.000012 deg; within criterion=True
+sdk_euler_audit: max 0.000000 mm / 0.000006 deg; within criterion=True
+[MISMATCH] Nominal SDK dimensions are compared at the flange without a fitted transform.
+
+Full positions/rotation matrices/frame diagnostics: /home/mr-beaver/Documents/robot/realman_rl_simtoreal/outputs/validation/realman_installation/fk_ii_iii.json

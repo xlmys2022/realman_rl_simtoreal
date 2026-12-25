@@ -1,0 +1,230 @@
+{
+  "schema": 1,
+  "started_at_utc": "2026-12-02T03:00:57.358291+00:00",
+  "status": "failed",
+  "stages": [
+    {
+      "stage": "configuration",
+      "monotonic_s": 25713.387394061
+    },
+    {
+      "stage": "site_validated",
+      "monotonic_s": 25715.103465568,
+      "command": "ppo",
+      "site": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/calibration/realman/grasp_site.onsite_grasp_lift_20261127.json",
+      "observation_site": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/calibration/realman/grasp_site.onsite_pregrasp_20261127.json",
+      "prepare_site": null,
+      "auto_prepare_observation": true,
+      "prepare_from_zero": false,
+      "resume_from_zero_path": false,
+      "calibration": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/calibration/realman/calibration.20261127.json",
+      "calibration_sha256": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26",
+      "checkpoint_sha256": "b6040cdc743306329d552164b8263dac1af57b4ceaa9d2cab64dc4fe9a2d205e",
+      "reach_checkpoint_sha256": "2c2c7427539a3aff836982363a4db6a97b1c1fdd96df37bb987bf474b9aea051",
+      "observation_tcp_base_m": [
+        0.3165687011,
+        -0.0091145948,
+        0.045963560999999986
+      ],
+      "pregrasp_tcp_z_base_m": -0.00605,
+      "planar_workspace_base_m": {
+        "center_m": [
+          0.33423,
+          -0.00965
+        ],
+        "radius_m": 0.02
+      },
+      "control_period_s": 0.1,
+      "max_skipped_cycles": 1,
+      "approved_site_stage": "lift",
+      "scope": "ppo_execution_requested",
+      "motion_enabled": true
+    },
+    {
+      "stage": "connect_controller",
+      "monotonic_s": 25715.103887934,
+      "controller_ip": "192.168.1.18",
+      "motion_enabled": true
+    },
+    {
+      "stage": "traditional_route_preflight",
+      "monotonic_s": 25715.204468012
+    },
+    {
+      "stage": "observation_route_planned",
+      "monotonic_s": 25715.286586498,
+      "preparation": "already_at_observation",
+      "start_joint_deg": [
+        -2.686000108718872,
+        1.2580000162124634,
+        95.73300170898438,
+        0.8539999723434448,
+        82.9010009765625,
+        -95.50399780273438
+      ],
+      "start_tcp_base_m": [
+        0.3165914949260324,
+        -0.009104637064238759,
+        0.04597061417404191
+      ],
+      "gripper": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 837,
+        "force_g": 4,
+        "temperature_c": 24,
+        "mode": 1,
+        "error": 0,
+        "timestamp_s": 25715.2822796205
+      },
+      "waypoints_joint_deg": [],
+      "speed_pct": 2,
+      "max_tcp_speed_m_s": 0.1,
+      "workspace_min_m": [
+        0.31159149654902435,
+        -0.0141046371799175,
+        0.04097061419941029
+      ],
+      "workspace_max_m": [
+        0.32159149654902436,
+        -0.004104637179917501,
+        0.050970614199410284
+      ]
+    },
+    {
+      "stage": "traditional_to_observation",
+      "monotonic_s": 25715.287123879
+    },
+    {
+      "stage": "observation_pose",
+      "monotonic_s": 25715.491250105,
+      "status": "ppo_start_prepared",
+      "tcp_base_m": [
+        0.3165913500074456,
+        -0.009104617779545618,
+        0.045970452624837455
+      ],
+      "joints_deg": [
+        -2.686000108718872,
+        1.2589999437332153,
+        95.73200225830078,
+        0.8539999723434448,
+        82.9020004272461,
+        -95.50399780273438
+      ],
+      "preparation": "already_at_observation",
+      "gripper": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 835,
+        "force_g": 4,
+        "temperature_c": 24,
+        "mode": 1,
+        "error": 0,
+        "timestamp_s": 25715.4889055575
+      },
+      "gripper_width_m": 0.06002244389027431
+    },
+    {
+      "stage": "observation_preflight",
+      "monotonic_s": 25715.491659705
+    },
+    {
+      "stage": "awaiting_ppo_confirmation",
+      "monotonic_s": 25720.503672643,
+      "cube_center_base_m": [
+        0.3231715122771021,
+        -0.022748816919819104,
+        -0.027424701055135236
+      ],
+      "pregrasp_tcp_base_m": [
+        0.3231715122771021,
+        -0.022748816919819104,
+        -0.00605
+      ],
+      "grasp_tcp_base_m": [
+        0.3231715122771021,
+        -0.022748816919819104,
+        -0.02605
+      ],
+      "lift_tcp_base_m": [
+        0.3231715122771021,
+        -0.022748816919819104,
+        0.003949999999999999
+      ]
+    },
+    {
+      "stage": "ppo_reach",
+      "monotonic_s": 25745.92114721,
+      "target_tcp_base_m": [
+        0.3231715122771021,
+        -0.022748816919819104,
+        -0.00605
+      ],
+      "max_policy_steps": 1000
+    },
+    {
+      "stage": "pregrasp",
+      "monotonic_s": 25827.920691006,
+      "cycle": 820,
+      "target_tcp_base_m": [
+        0.3231715122771021,
+        -0.022748816919819104,
+        -0.00605
+      ],
+      "measured_tcp_base_m": [
+        0.32341130728931583,
+        -0.02255469914953955,
+        -0.005351186366798377
+      ],
+      "error_m": 0.00076388732845187,
+      "gripper_width_m": 0.06002244389027431
+    },
+    {
+      "stage": "ppo_lift",
+      "monotonic_s": 25828.695660846,
+      "start_tcp_base_m": [
+        0.3234549220327136,
+        -0.022534004474565942,
+        -0.00530149492050902
+      ]
+    }
+  ],
+  "stage": "ppo_lift",
+  "finished_at_utc": "2026-12-02T03:03:46.318486+00:00",
+  "events": {
+    "feedback": 1305,
+    "vision_preflight": 3,
+    "confirmation_requested": 1,
+    "confirmation_answered": 1,
+    "policy_request": 1303,
+    "arm_command": 430,
+    "arm_ack": 430,
+    "arm_request_limited": 869,
+    "arm_segment_settled": 33,
+    "feedback_missed": 41,
+    "command_deferred": 30,
+    "pregrasp_vision_check": 1,
+    "jaw_command": 41,
+    "jaw_ack": 41,
+    "stop_requested": 1,
+    "stop_unconfirmed": 1
+  },
+  "pair_latency": {
+    "p50_s": 0.011758641998312669,
+    "p95_s": 0.01988894560054177,
+    "max_s": 0.06541631900108769
+  },
+  "arm_ack_latency": {
+    "p50_s": 0.0065975855013675755,
+    "p95_s": 0.011036740798590471,
+    "max_s": 0.023599734999152133
+  },
+  "jaw_ack_latency": {
+    "p50_s": 0.006523944000946358,
+    "p95_s": 0.043609254997136304,
+    "max_s": 0.04454279399942607
+  },
+  "error": "PPO 故障 · 夹爪位置指令未确认到位或力控停止 · 止停未确认，请立即使用现场停止装置 · 夹爪最后一个位置目标尚未确认停稳",
+  "error_type": "MotionSafetyError"
+}

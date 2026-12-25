@@ -1,0 +1,318 @@
+{
+  "vision_contract": {
+    "name": "realman_d435_upright_cube_v1",
+    "object_source": "aligned_rgb_depth_and_calibration",
+    "mask": "opencv_rgb_to_hsv_inrange",
+    "geometry_prior": "upright_cube_with_configured_edge_length",
+    "object_pose_truth": false,
+    "object_velocity_truth": false,
+    "contact_force_observations": false,
+    "privileged_hold_progress": false,
+    "completion_source": "camera_visual_hold_with_settling_margin",
+    "neural_control": "zero_anchored_cartesian_network",
+    "privileged_reward_and_success_audit": true,
+    "encoder": "wrist_rgbd_hsv_cube_v4",
+    "estimator": "upright_top_surface",
+    "simulated_depth_unit_m": 0.001,
+    "calibration_sha256": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26"
+  },
+  "action_contract": {
+    "name": "base_tcp_delta_and_absolute_jaw_v1",
+    "shape": 4,
+    "components": [
+      "delta_x",
+      "delta_y",
+      "delta_z",
+      "absolute_gripper_opening"
+    ],
+    "translation_frame": "Base",
+    "control_period_s": 0.05,
+    "max_request_speed_m_s": 0.005,
+    "jaw_width_scale_m": 0.06621735660659232
+  },
+  "calibration": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/calibration/realman/calibration.20261127.json",
+  "ground_reference_xy_m": [
+    0.329164,
+    -0.021707
+  ],
+  "measured_closing_axis_tcp": "y",
+  "ground_reference_xy_source": "caller_supplied_comparison_reference",
+  "real_missing_proprioception": [
+    "gripper_width_m and velocity away from measured endpoints",
+    "jaw_reference_m",
+    "controller TCP reference and IK fraction",
+    "synchronized dynamic TCP velocity"
+  ],
+  "same_detector_calibration_and_depth_quantization_for_sim_comparison": true,
+  "poses": [
+    {
+      "real": {
+        "recording": "outputs/validation/realman_installation/onsite_grasp_aligned_stable_20261127.npz",
+        "frames": 20,
+        "detected_frames": 20,
+        "outline_frames": 20,
+        "T_base_tcp": [
+          [
+            0.047786694799522196,
+            -0.9988560028714052,
+            0.0017655956209370496,
+            0.32998969286205926
+          ],
+          [
+            -0.9987595869837923,
+            -0.047757175671580596,
+            0.01409040736949145,
+            -0.02240830266536553
+          ],
+          [
+            -0.013989968123685958,
+            -0.002436739549714285,
+            -0.9998991664624312,
+            0.04596959807188267
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "median_sample_interval_s": 0.06673007499921368,
+        "observed_hz": 14.60321413951388,
+        "median_detected_pixels": 701.5,
+        "center_base_m": [
+          0.32975195348262787,
+          -0.022550123743712902,
+          -0.028116368865783482
+        ],
+        "center_z_error_m": 0.0018836311342165166,
+        "max_center_spread_m": 0.001225263068282507,
+        "raw_gripper_snapshot": {
+          "online": true,
+          "enabled": true,
+          "opening_raw": 1001,
+          "force_g": 0,
+          "temperature_c": 28,
+          "mode": 1,
+          "error": 0,
+          "timestamp_s": 37107.392267927
+        },
+        "complete_policy_proprioception": false
+      },
+      "original_jaw_mount": {
+        "ik_success": true,
+        "pose_safe": true,
+        "jaw_axis_tcp": [
+          1.0,
+          1.102437097773995e-15,
+          -2.445960101127298e-16
+        ],
+        "center_base_m": [
+          0.33158576488494873,
+          -0.02109667845070362,
+          -0.029852519383185637
+        ],
+        "center_error_base_m": [
+          0.0024217648849487183,
+          0.0006103215492963797,
+          0.00014748061681439661
+        ],
+        "detected_pixels": 774
+      },
+      "transfer": {
+        "ik_success": true,
+        "pose_safe": true,
+        "jaw_axis_tcp": [
+          -1.5248625929650816e-16,
+          1.0000000000000002,
+          -2.706168622523819e-16
+        ],
+        "center_base_m": [
+          0.32922640442848206,
+          -0.02117239311337471,
+          -0.029872280573212333
+        ],
+        "center_error_base_m": [
+          6.240442848204353e-05,
+          0.0005346068866252905,
+          0.00012771942678770076
+        ],
+        "detected_pixels": 1011
+      }
+    },
+    {
+      "real": {
+        "recording": "outputs/validation/realman_installation/onsite_pregrasp_low_rgbd_20261127.npz",
+        "frames": 16,
+        "detected_frames": 16,
+        "outline_frames": 15,
+        "T_base_tcp": [
+          [
+            0.04940616455255299,
+            -0.9987765264786393,
+            -0.002116851310214184,
+            0.32900429258780733
+          ],
+          [
+            -0.9985482311535075,
+            -0.04944018495190845,
+            0.02137985435223131,
+            -0.02169364665031213
+          ],
+          [
+            -0.021458354186833492,
+            0.00105748152919338,
+            -0.9997691837461324,
+            -0.006039279776073714
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "median_sample_interval_s": 0.06674200399993424,
+        "observed_hz": 14.503657458852112,
+        "median_detected_pixels": 1321.0,
+        "center_base_m": [
+          0.32916395366191864,
+          -0.021707355976104736,
+          -0.0289555690361857
+        ],
+        "center_z_error_m": 0.0010444309638142982,
+        "max_center_spread_m": 0.0012528008091013318,
+        "raw_gripper_snapshot": {
+          "online": true,
+          "enabled": true,
+          "opening_raw": 1001,
+          "force_g": 0,
+          "temperature_c": 26,
+          "mode": 1,
+          "error": 0,
+          "timestamp_s": 803.661643505
+        },
+        "complete_policy_proprioception": false
+      },
+      "original_jaw_mount": {
+        "ik_success": true,
+        "pose_safe": true,
+        "jaw_axis_tcp": [
+          0.9999999999999994,
+          -1.659845763439527e-17,
+          1.8839096949108125e-15
+        ],
+        "center_base_m": null,
+        "center_error_base_m": null,
+        "detected_pixels": 0
+      },
+      "transfer": {
+        "ik_success": true,
+        "pose_safe": true,
+        "jaw_axis_tcp": [
+          -1.3228960570217663e-16,
+          1.0000000000000007,
+          1.2177758801357186e-15
+        ],
+        "center_base_m": [
+          0.3293502628803253,
+          -0.021122904494404793,
+          -0.02989908668861315
+        ],
+        "center_error_base_m": [
+          0.00018626288032530525,
+          0.0005840955055952078,
+          0.00010091331138688264
+        ],
+        "detected_pixels": 1356
+      }
+    },
+    {
+      "real": {
+        "recording": "outputs/validation/realman_installation/onsite_descend_low_rgbd_20261127.npz",
+        "frames": 16,
+        "detected_frames": 15,
+        "outline_frames": 14,
+        "T_base_tcp": [
+          [
+            0.04947783848044316,
+            -0.9987729977137685,
+            -0.0021077327050486277,
+            0.32901396931896876
+          ],
+          [
+            -0.9985453961343264,
+            -0.049511612343032606,
+            0.021346945967386125,
+            -0.02170697975404146
+          ],
+          [
+            -0.021425110460495177,
+            0.0010484660442829836,
+            -0.9997699062087784,
+            -0.026046129794410927
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "median_sample_interval_s": 0.06671324499984621,
+        "observed_hz": 14.504964140248875,
+        "median_detected_pixels": 978.0,
+        "center_base_m": [
+          0.32840970158576965,
+          -0.025472991168498993,
+          -0.028388800566739113
+        ],
+        "center_z_error_m": 0.0016111994332608862,
+        "max_center_spread_m": 0.0013779808300922473,
+        "raw_gripper_snapshot": {
+          "online": true,
+          "enabled": true,
+          "opening_raw": 1001,
+          "force_g": 0,
+          "temperature_c": 26,
+          "mode": 1,
+          "error": 0,
+          "timestamp_s": 1059.027489882
+        },
+        "complete_policy_proprioception": false
+      },
+      "original_jaw_mount": {
+        "ik_success": true,
+        "pose_safe": true,
+        "jaw_axis_tcp": [
+          0.9999999999999993,
+          -1.2165222713737822e-15,
+          2.563921297493721e-15
+        ],
+        "center_base_m": null,
+        "center_error_base_m": null,
+        "detected_pixels": 0
+      },
+      "transfer": {
+        "ik_success": true,
+        "pose_safe": true,
+        "jaw_axis_tcp": [
+          2.1765697425825403e-16,
+          1.0,
+          -5.423179266772493e-16
+        ],
+        "center_base_m": [
+          0.32903698086738586,
+          -0.025182651355862617,
+          -0.030047786447145862
+        ],
+        "center_error_base_m": [
+          -0.00012701913261414788,
+          -0.003475651355862617,
+          -4.778644714582836e-05
+        ],
+        "detected_pixels": 1008
+      }
+    }
+  ]
+}
