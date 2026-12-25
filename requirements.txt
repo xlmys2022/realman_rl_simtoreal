@@ -1,16 +1,8 @@
-# Direct dependencies, verified in Python 3.11 / realman_rl.
-mujoco==3.17.0
+# Python 3.11，三个正式模型验证所用的直接依赖
 numpy==2.4.6
-glfw==2.11.0
+mujoco==3.17.0
 gymnasium==1.4.0
-
-# Required runtime dependencies (including etils[epath] dependencies).
-absl-py==2.5.1
-etils==1.15.0
-fsspec==2026.9.0
-PyOpenGL==3.1.10
-typing_extensions==4.16.0
-websockets==17.4
-zipp==4.1.2
-cloudpickle==3.1.2
-Farama-Notifications==0.0.6
+stable_baselines3==2.9.2
+torch==2.14.0
+opencv-python-headless==5.0.0.93
+pillow==13.0.0

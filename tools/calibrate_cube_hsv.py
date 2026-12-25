@@ -2,6 +2,7 @@
 """Tune a cube's HSV thresholds with a live camera preview."""
 
 import argparse
+import json
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,18 +11,22 @@ from threading import Event, Thread
 import cv2
 import numpy as np
 
-from realman_rl_simtoreal.common.paths import OUTPUTS
-from realman_rl_simtoreal.robot.perception.rgbd import orange_mask
-from realman_rl_simtoreal.tasks.grasp.config import CartesianTabletopConfig
-from realman_rl_simtoreal.common.artifacts import write_json
-
+from realman_rl_simtoreal import CALIBRATION
+from realman_rl_simtoreal.vision import load_calibration, orange_mask
 
 HSV_LIMITS = (179, 255, 255)
 
 
 def read_color_frame(capture):
     ok, frame = capture.read()
-    if ok and frame is not None and frame.size and frame.ndim == 3 and frame.shape[2] == 3 and frame.dtype == np.uint8:
+    if (
+        ok
+        and frame is not None
+        and frame.size
+        and frame.ndim == 3
+        and frame.shape[2] == 3
+        and frame.dtype == np.uint8
+    ):
         return frame
     return None
 
@@ -38,8 +43,7 @@ def camera_choices():
                     devices[int(suffix)] = (path / "name").read_text().strip()
                 except OSError:
                     pass
-    return {index: f"{index} · {name}" if name else str(index)
-            for index, name in sorted(devices.items())}
+    return {index: f"{index} · {name}" if name else str(index) for index, name in sorted(devices.items())}
 
 
 class CameraFeed:
@@ -100,7 +104,7 @@ def save_calibration(output_dir, camera, ranges):
     with TemporaryDirectory(prefix=".cube_hsv_", dir=output_dir.parent) as staging:
         result = Path(staging) / "result"
         result.mkdir()
-        write_json(result / "hsv.json", report)
+        (result / "hsv.json").write_text(json.dumps(report, indent=2) + "\n")
         result.rename(output_dir)
 
     print(f"Saved {output_dir.resolve() / 'hsv.json'}", flush=True)
@@ -152,18 +156,25 @@ class CalibrationWindow:
 
         controls = ttk.LabelFrame(body, text="HSV 阈值", padding=(8, 2))
         controls.pack(fill="x", pady=6)
-        config = CartesianTabletopConfig()
-        defaults = (config.vision_hsv_low, config.vision_hsv_high)
+        defaults = load_calibration().hsv_ranges[0]
         self.bounds = [[tk.IntVar(value=value) for value in bound] for bound in defaults]
         for col, bound_label in enumerate(("下限", "上限")):
             controls.columnconfigure(col, weight=1)
             for channel, (name, limit) in enumerate(zip("HSV", HSV_LIMITS)):
-                tk.Scale(controls, label=f"{name} {bound_label}", from_=0, to=limit, orient="horizontal",
-                         variable=self.bounds[col][channel], highlightthickness=0, length=235,
-                         command=lambda _, side=col, axis=channel: self.move_slider(side, axis)
-                         ).grid(row=channel, column=col, sticky="ew", padx=4)
-        ttk.Label(controls, text="H 下限大于上限时，色相范围跨过 179/0。"
-                  ).grid(row=3, column=0, columnspan=2, sticky="w", padx=4, pady=(0, 4))
+                tk.Scale(
+                    controls,
+                    label=f"{name} {bound_label}",
+                    from_=0,
+                    to=limit,
+                    orient="horizontal",
+                    variable=self.bounds[col][channel],
+                    highlightthickness=0,
+                    length=235,
+                    command=lambda _, side=col, axis=channel: self.move_slider(side, axis),
+                ).grid(row=channel, column=col, sticky="ew", padx=4)
+        ttk.Label(controls, text="H 下限大于上限时，色相范围跨过 179/0。").grid(
+            row=3, column=0, columnspan=2, sticky="w", padx=4, pady=(0, 4)
+        )
 
         actions = ttk.Frame(body)
         actions.pack(fill="x")
@@ -225,8 +236,9 @@ class CalibrationWindow:
     def show_frame(self, frame):
         if self.frame is None or self.frame.shape != frame.shape:
             height, width = frame.shape[:2]
-            scale = min(1, 0.44 * self.window.winfo_screenwidth() / width,
-                        0.50 * self.window.winfo_screenheight() / height)
+            scale = min(
+                1, 0.44 * self.window.winfo_screenwidth() / width, 0.50 * self.window.winfo_screenheight() / height
+            )
             self.preview_size = max(1, int(width * scale)), max(1, int(height * scale))
             for canvas in self.canvases:
                 canvas.configure(width=self.preview_size[0], height=self.preview_size[1])
@@ -265,7 +277,7 @@ class CalibrationWindow:
     def save(self):
         if self.frame is None:
             return
-        output_dir = self.output_dir or OUTPUTS / "calibration" / datetime.now().strftime("cube_hsv_%Y%m%d_%H%M%S_%f")
+        output_dir = self.output_dir or CALIBRATION / datetime.now().strftime("cube_hsv_%Y%m%d_%H%M%S_%f")
         try:
             save_calibration(output_dir, self.feed.index, self.current_ranges())
         except (OSError, ValueError) as exc:

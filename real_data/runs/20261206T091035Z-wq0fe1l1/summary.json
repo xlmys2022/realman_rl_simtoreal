@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "started_at_utc": "2026-12-06T09:10:35.819694+00:00",
+  "status": "failed",
+  "stages": [
+    {
+      "stage": "configuration",
+      "monotonic_s": 21195.602539362
+    },
+    {
+      "stage": "site_validated",
+      "monotonic_s": 21196.933426529,
+      "command": "ppo",
+      "profile": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/deployment.json",
+      "site": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/workcell/grasp_site.onsite_grasp_lift_20261127.json",
+      "observation_site": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/workcell/grasp_site.onsite_pregrasp_20261127.json",
+      "prepare_site": null,
+      "gripper_calibration": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/calibration/gripper_gap.onsite_ppo.json",
+      "auto_prepare_observation": true,
+      "release_at_table": false,
+      "prepare_from_zero": false,
+      "resume_from_zero_path": false,
+      "calibration": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman/calibration/calibration.20261127.json",
+      "calibration_sha256": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26",
+      "checkpoint_sha256": "b6040cdc743306329d552164b8263dac1af57b4ceaa9d2cab64dc4fe9a2d205e",
+      "reach_checkpoint_sha256": "2c2c7427539a3aff836982363a4db6a97b1c1fdd96df37bb987bf474b9aea051",
+      "observation_tcp_base_m": [
+        0.3165687011,
+        -0.0091145948,
+        0.045963560999999986
+      ],
+      "pregrasp_tcp_z_base_m": -0.00605,
+      "planar_workspace_base_m": {
+        "center_m": [
+          0.33423,
+          -0.00965
+        ],
+        "radius_m": 0.02
+      },
+      "control_period_s": 0.1,
+      "max_skipped_cycles": 1,
+      "approved_site_stage": "lift",
+      "scope": "read_only",
+      "motion_enabled": false
+    },
+    {
+      "stage": "connect_controller",
+      "monotonic_s": 21196.933683007,
+      "controller_ip": "192.168.1.18",
+      "motion_enabled": false
+    },
+    {
+      "stage": "traditional_route_preflight",
+      "monotonic_s": 21197.032875637
+    }
+  ],
+  "stage": "traditional_route_preflight",
+  "finished_at_utc": "2026-12-06T09:10:37.346632+00:00",
+  "events": {},
+  "pair_latency": null,
+  "arm_ack_latency": null,
+  "jaw_ack_latency": null,
+  "error": "feedback_raw 超出实测覆盖范围 [18, 949]",
+  "error_type": "CalibrationError"
+}

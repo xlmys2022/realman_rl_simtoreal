@@ -1,0 +1,726 @@
+import copy
+import json
+import unittest
+from contextlib import ExitStack
+from ctypes import Structure, c_int
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+from realman_rl_simtoreal import REALMAN_HARDWARE, ROOT
+from realman_rl_simtoreal.control import CartesianFeedback, GripperState, find_observation_route, joint_edge_samples
+from realman_rl_simtoreal.deployment import ForceGripWindow, GraspSession, execute_ppo_grasp
+from realman_rl_simtoreal.hardware import HardwareError, HardwareTimeout
+from realman_rl_simtoreal.hardware.arm import RealManArm
+from realman_rl_simtoreal.hardware.gripper import RealManGripper, load_gripper_calibration
+from realman_rl_simtoreal.hardware.safety import GripperLimits, MotionLimits, MotionSafetyError, MotionSpeedMonitor
+from realman_rl_simtoreal.hardware.servo import FeedbackCycle, RealManCartesianServo, guard_cartesian_feedback
+from realman_rl_simtoreal.lift import JAW_WIDTH_SCALE_M
+from realman_rl_simtoreal.vision import CalibrationError
+
+
+class RobotInfo(Structure):
+    _fields_ = [(name, c_int) for name in ("arm_model", "force_type", "arm_dof", "robot_controller_version")]
+
+
+class ArmTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Mock()
+        self.client.handle = object()
+        self.client.rm_create_robot_arm.return_value = SimpleNamespace(id=1)
+        self.client.rm_delete_robot_arm.return_value = 0
+        self.client.rm_get_arm_run_mode.return_value = (0, 1)
+        self.client.rm_get_current_work_frame.return_value = (0, {"name": "Base", "pose": [0] * 6})
+        self.client.rm_get_current_tool_frame.return_value = (0, {"name": "Arm_Tip", "pose": [0] * 6})
+        dh = SimpleNamespace(**REALMAN_HARDWARE.controller_dh)
+        self.client.rm_get_DH_data.return_value = (
+            0,
+            dict(a=dh.a_m, d=dh.d_m, alpha=dh.alpha_deg, offset=dh.offset_deg),
+        )
+        self.client.rm_get_current_arm_state.return_value = (
+            0,
+            {"joint": [0] * 6, "pose": [-0.017, 0.0, 1.0892, 0.0, 0.0, 0.0], "err": {"err_len": 1, "err": ["0"]}},
+        )
+        self.client.rm_get_gripper_state.return_value = (
+            0,
+            {
+                "status": 1,
+                "enable_state": 1,
+                "actpos": 421,
+                "current_force": 90,
+                "temperature": 25,
+                "mode": 3,
+                "error": 0,
+            },
+        )
+        self.client.rm_get_joint_min_pos.return_value = (0, REALMAN_HARDWARE.joint_min_deg)
+        self.client.rm_get_joint_max_pos.return_value = (0, REALMAN_HARDWARE.joint_max_deg)
+        self.client.rm_get_arm_max_line_speed.return_value = (0, 0.5)
+        self.client.rm_get_collision_stage.return_value = (0, 4)
+        self.client.rm_get_tool_voltage.return_value = (0, 3)
+        self.client.rm_get_arm_current_trajectory.return_value = {"return_code": 0, "trajectory_type": 0}
+        self.client.rm_movel.return_value = 0
+        self.client.rm_set_arm_stop.return_value = 0
+        self.client.rm_set_gripper_release.return_value = 0
+        self.client.rm_set_gripper_pick.return_value = 0
+        self.confirm = Mock(return_value=True)
+        self.robot_model = 3
+
+        def identify(_handle, ptr):
+            info = ptr._obj
+            info.arm_model = self.robot_model
+            info.force_type = info.robot_controller_version = 3
+            info.arm_dof = 6
+            return 0
+
+        sdk = SimpleNamespace(
+            RoboticArm=Mock(return_value=self.client),
+            rm_robot_info_t=RobotInfo,
+            rm_get_robot_info=identify,
+            rm_force_type_e=SimpleNamespace(RM_MODEL_RM_ISF_E=3),
+        )
+        sdk_patch = patch("realman_rl_simtoreal.hardware.arm._load_sdk", return_value=sdk)
+        sdk_patch.start()
+        self.addCleanup(sdk_patch.stop)
+
+        tcp = np.eye(4)
+        tcp[2, 3] = 0.1
+        self.limits = MotionLimits((-0.10, -0.10, 1.10), (0.10, 0.10, 1.30), tcp, 10, 0.025, 0.02, 0.5)
+        self.gripper_limits = GripperLimits(30, 40, 120, (998, 1002), (239, 243), -2, (70, 200), 0.5)
+        self.target = np.array([-0.012, 0.0, 1.1892])
+
+    def arm(self, *, motion=False, limits=None):
+        return RealManArm(
+            "192.0.2.1",
+            timeout_ms=180,
+            enable_motion=motion,
+            limits=limits if limits is not None else self.limits,
+            confirm=self.confirm,
+        )
+
+    def test_read_only_returns_live_dh_flange_gripper_and_time(self):
+        with self.arm() as arm:
+            self.assertEqual(arm.identity["model"], "RML63II-6FB")
+            state = arm.read_state()
+            self.assertEqual(arm.read_tool_voltage(), 24)
+            np.testing.assert_allclose(state.T_base_flange[:3, 3], [-0.017, 0, 1.0892], atol=1e-9)
+            np.testing.assert_allclose(state.T_base_flange[:3, :3], np.eye(3), atol=1e-9)
+            self.assertLessEqual(state.request_start_s, state.timestamp_s)
+            self.assertLessEqual(state.timestamp_s, state.request_end_s)
+            gripper = RealManGripper(arm).read_state()
+            self.assertTrue(gripper.online)
+            self.assertEqual(gripper.opening_raw, 421)
+            self.assertGreaterEqual(gripper.timestamp_s, state.timestamp_s)
+            with self.assertRaises(MotionSafetyError):
+                arm.require_motion_enabled()
+            with self.assertRaises(MotionSafetyError):
+                RealManGripper(arm, limits=self.gripper_limits).prepare_position(800, reached=lambda row: False)
+        self.client.rm_set_timeout.assert_called_once_with(180)
+        self.client.rm_movel.assert_not_called()
+        self.client.rm_set_arm_stop.assert_not_called()
+        self.client.rm_set_gripper_release.assert_not_called()
+        self.client.rm_set_tool_voltage.assert_not_called()
+        self.confirm.assert_not_called()
+        self.client.rm_delete_robot_arm.assert_called_once()
+
+    def test_wrong_model_and_wrong_run_mode_close_the_handle(self):
+        self.robot_model = 4
+        with self.assertRaisesRegex(HardwareError, "构型不匹配"), self.arm():
+            self.fail("Unexpected valid connection")
+        self.robot_model = 3
+        self.client.rm_get_arm_run_mode.return_value = (0, 0)
+        with self.assertRaisesRegex(HardwareError, "真实模式"), self.arm():
+            self.fail("Unexpected valid connection")
+        self.assertEqual(self.client.rm_delete_robot_arm.call_count, 2)
+        self.client.rm_movel.assert_not_called()
+        self.client.rm_set_arm_stop.assert_not_called()
+
+    def test_read_timeout_never_sends_stop(self):
+        self.client.rm_get_current_arm_state.return_value = (-2, {})
+        with self.assertRaises(HardwareTimeout), self.arm() as arm:
+            arm.read_state()
+        self.client.rm_set_arm_stop.assert_not_called()
+        self.client.rm_delete_robot_arm.assert_called_once()
+
+    def test_cartesian_cycle_serializes_devices_and_never_resends_an_ambiguous_move(self):
+        origin = np.array([-0.017, 0.0, 1.1892])
+        self.client.rm_get_current_tool_frame.return_value = (
+            0,
+            {'name': 'Grip_plus', 'pose': [0.0, 0.0, 0.1, 0.0, 0.0, 0.0]},
+        )
+        self.client.rm_get_current_arm_state.return_value[1]['pose'] = [*origin, 0.0, 0.0, 0.0]
+        self.client.rm_set_gripper_position.return_value = 0
+        model = SimpleNamespace(
+            table_height=0.0,
+            base_position=np.zeros(3),
+            segment_rejection=lambda *_: None,
+            kinematics=SimpleNamespace(
+                fk=lambda _: (origin, np.eye(3)),
+                solve_ik=lambda *args, **kwargs: SimpleNamespace(success=True, q=np.zeros(6)),
+            ),
+        )
+        gaps = SimpleNamespace(
+            path='fixture',
+            opening_uses_closing=False,
+            gap_from_feedback=lambda *_: 0.06,
+            command_for_gap=lambda *_: 400,
+            gap_from_command=lambda *_: 0.058,
+        )
+        for ack in (0, -2):
+            with self.subTest(ack=ack), ExitStack() as stack:
+                self.client.reset_mock()
+                self.client.rm_movel.return_value = ack
+                clock = [1.0]
+
+                def wait(seconds):
+                    clock[0] += seconds
+
+                def query(method):
+                    clock[0] += 0.002
+                    return method.return_value
+
+                for module in ('arm', 'gripper', 'servo'):
+                    stack.enter_context(patch(f'realman_rl_simtoreal.hardware.{module}.monotonic', lambda: clock[0]))
+                stack.enter_context(patch('realman_rl_simtoreal.hardware.servo.sleep', wait))
+                for name in ('rm_get_current_arm_state', 'rm_get_gripper_state', 'rm_get_arm_current_trajectory'):
+                    method = getattr(self.client, name)
+                    method.side_effect = lambda call=method: query(call)
+
+                record = Mock()
+                arm = stack.enter_context(self.arm(motion=True))
+                servo = RealManCartesianServo(
+                    arm,
+                    self.limits,
+                    self.gripper_limits,
+                    3,
+                    gaps,
+                    model,
+                    table_z_m=0.0,
+                    period_s=0.1,
+                    tolerance_s=0.02,
+                    max_skipped_cycles=1,
+                    reference_period_s=0.05,
+                    request_speed_m_s=0.005,
+                    joint_step_rad=0.01,
+                    initial_width_m=0.06,
+                    initial_gap_tolerance_m=0.001,
+                    jaw_margin_m=0.001,
+                    jaw_step_m=0.003,
+                    record=record,
+                )
+                live = arm.motion_snapshot()
+                servo.preflight(live)
+                sample, _, _ = servo.read_initial(live)
+                servo.start_clock(sample)
+                self.client.mock_calls.clear()
+                target = origin + [0.00009, 0.0, 0.0]
+                request = dict(
+                    cycle=0, scheduled_s=sample.timestamp_s, tcp_candidate_base_m=target, jaw_target_m=0.058
+                )
+                if ack == 0:
+                    feedback = servo.advance(**request)
+                    np.testing.assert_array_equal(feedback.tcp_reference_base_m, target)
+                    np.testing.assert_allclose(feedback.tcp_base_m, origin, atol=1e-12)
+                    sdk_calls = [call[0] for call in self.client.mock_calls]
+                    self.assertEqual(
+                        sdk_calls[:5],
+                        [
+                            'rm_movel',
+                            'rm_set_gripper_position',
+                            'rm_get_current_arm_state',
+                            'rm_get_gripper_state',
+                            'rm_get_arm_current_trajectory',
+                        ],
+                    )
+                    self.client.rm_set_gripper_position.assert_called_once_with(400, False, 1)
+                    feedback_row = record.call_args.kwargs
+                    self.assertEqual(feedback_row['cycle'], 1)
+                    self.assertEqual(feedback_row['tcp_delta_base_m'], [0.0, 0.0, 0.0])
+                else:
+                    with self.assertRaises(HardwareTimeout):
+                        servo.advance(**request)
+                    servo.stop_and_hold('test_fault', fault=True)
+                    self.client.rm_set_arm_stop.assert_called_once_with()
+                    self.client.rm_set_gripper_position.assert_not_called()
+                self.client.rm_movel.assert_called_once_with([*target, 0.0, 0.0, 0.0], 3, 0, 0, 0)
+
+    def test_enabling_motion_requires_site_limits(self):
+        with self.assertRaisesRegex(ValueError, "MotionLimits"):
+            RealManArm("192.0.2.1", enable_motion=True)
+
+    def test_sdk_observer_failure_does_not_retry_or_replace_a_call(self):
+        observer = Mock()
+        observer.begin.side_effect = [RuntimeError('start event failed'), *range(1, 40)]
+        observer.end.side_effect = RuntimeError('end event failed')
+        observer.close.side_effect = RuntimeError('cleanup failed')
+        failure = OSError('SDK call failed')
+        self.client.rm_get_gripper_state.side_effect = failure
+        with patch('realman_rl_simtoreal.hardware.arm._load_observer', return_value=observer):
+            with self.arm() as arm:
+                with self.assertRaises(OSError) as caught:
+                    RealManGripper(arm).read_state()
+        self.assertIs(caught.exception, failure)
+        self.client.rm_create_robot_arm.assert_called_once()
+        self.client.rm_get_gripper_state.assert_called_once()
+        self.client.rm_delete_robot_arm.assert_called_once()
+
+    def test_collision_disabled_prevents_start(self):
+        with self.arm(motion=True) as arm:
+            self.client.rm_get_collision_stage.return_value = (0, 0)
+            with self.assertRaisesRegex(MotionSafetyError, '碰撞防护关闭'):
+                arm.motion_snapshot()
+        self.client.rm_movel.assert_not_called()
+
+    def test_jaw_requires_explicit_confirmation(self):
+        with RealManArm("192.0.2.1", enable_motion=True, limits=self.limits) as arm:
+            with self.assertRaisesRegex(MotionSafetyError, '未获人工确认'):
+                RealManGripper(arm, limits=self.gripper_limits).prepare_position(800, reached=lambda row: False)
+        self.client.rm_set_gripper_position.assert_not_called()
+
+
+class GripperCalibrationTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "gripper.json"
+        # 合成数据仅用于测试单位、双向回差及两种原始量的独立性。
+        self.data = {
+            "schema_version": 1,
+            "gripper_model": "EG2-4C2",
+            "source": {"type": "field_measurement", "record": "unit test fixture"},
+            "samples": {
+                "opening": [
+                    {"gap_m": 0.001, "feedback_raw": -2, "command_raw": 1},
+                    {"gap_m": 0.020, "feedback_raw": 267, "command_raw": 230},
+                    {"gap_m": 0.065, "feedback_raw": 928, "command_raw": 909},
+                    {"gap_m": 0.071, "feedback_raw": 1001},
+                ],
+                "closing": [
+                    {"gap_m": 0.071, "feedback_raw": 999},
+                    {"gap_m": 0.065, "feedback_raw": 903, "command_raw": 910},
+                    {"gap_m": 0.020, "feedback_raw": 245, "command_raw": 219},
+                    {"gap_m": 0.001, "feedback_raw": -1, "command_raw": 1},
+                ],
+            },
+        }
+
+    def load(self):
+        self.path.write_text(json.dumps(self.data), encoding="utf-8")
+        return load_gripper_calibration(self.path)
+
+    def test_feedback_endpoints_and_policy_range_in_metres(self):
+        calibration = self.load()
+        calibration.require_coverage(0.002, JAW_WIDTH_SCALE_M - 0.002, require_commands=True)
+        self.assertTrue(calibration.has_command_mapping)
+        self.assertEqual(calibration.gap_from_feedback(1001, "opening"), 0.071)
+        self.assertEqual(calibration.gap_from_feedback(-2, "opening"), 0.001)
+        self.assertEqual(calibration.gap_from_feedback(245, "closing"), 0.020)
+        self.assertAlmostEqual(
+            calibration.gap_from_feedback(512, "closing"), 0.020 + (512 - 245) / (903 - 245) * 0.045
+        )
+
+    def test_asymmetric_command_and_feedback_axes_are_independent(self):
+        calibration = self.load()
+        self.assertEqual(calibration.command_for_gap(0.020, "opening"), 230)
+        self.assertEqual(calibration.command_for_gap(0.020, "closing"), 219)
+        self.assertNotEqual(
+            calibration.gap_from_feedback(245, "opening"), calibration.gap_from_feedback(245, "closing")
+        )
+        self.assertNotEqual(
+            calibration.gap_from_command(230, "opening"), calibration.gap_from_feedback(230, "opening")
+        )
+        command = calibration.command_for_gap(0.041, "closing")
+        self.assertIs(type(command), int)
+        self.assertAlmostEqual(calibration.gap_from_command(command, "closing"), 0.041, delta=0.00005)
+
+    def test_rejects_nonphysical_samples_and_raw_unit_mixups(self):
+        sample = self.data["samples"]["opening"][0]
+        valid = copy.deepcopy(sample)
+        cases = (
+            ("gap_m", 71),
+            ("gap_m", -0.002),
+            ("gap_m", float("nan")),
+            ("feedback_raw", 0.002),
+            ("feedback_raw", True),
+            ("command_raw", 1001),
+            ("command_raw", -2),
+        )
+        for key, value in cases:
+            with self.subTest(key=key, value=value):
+                sample[key] = value
+                with self.assertRaisesRegex(CalibrationError, key):
+                    self.load()
+                sample.update(valid)
+
+    def test_duplicate_points_and_inconsistent_direction_are_rejected(self):
+        rows = self.data["samples"]["opening"]
+        rows[1]["feedback_raw"] = rows[0]["feedback_raw"]
+        with self.assertRaisesRegex(CalibrationError, "严格单调"):
+            self.load()
+        for row, raw in zip(rows, (999, 901, 251, -1), strict=True):
+            row["feedback_raw"] = raw
+        with self.assertRaisesRegex(CalibrationError, "方向不一致"):
+            self.load()
+
+    def test_coverage_is_explicit_and_extrapolation_always_rejected(self):
+        calibration = self.load()
+        calibration.require_coverage(0.001, 0.071)
+        with self.assertRaisesRegex(CalibrationError, "未达到策略要求"):
+            calibration.require_coverage(0.001, 0.071, require_commands=True)
+        for callback in (
+            lambda: calibration.gap_from_feedback(1002, "opening"),
+            lambda: calibration.command_for_gap(0.066, "closing"),
+            lambda: calibration.gap_from_command(931, "opening"),
+        ):
+            with self.assertRaisesRegex(CalibrationError, "超出实测覆盖范围"):
+                callback()
+        with self.assertRaisesRegex(CalibrationError, "方向"):
+            calibration.gap_from_feedback(245, "unknown")
+
+
+class PPOGraspOrchestrationTests(unittest.TestCase):
+    def setUp(self):
+        self.limits = MotionLimits((0.0, -0.1, -0.1), (0.5, 0.1, 0.2), np.eye(4), 1, 0.005, 0.01, 5.0)
+        tcp = np.array([0.3, 0.0, 0.04])
+        self.sample = CartesianFeedback(2.0, tcp, np.zeros(3), 0.06, 0.0, 0.06, tcp, 1.0)
+        self.transport = Mock()
+        self.transport.check_ready.return_value = dict(collision_stage=4, workspace_calibrated=True)
+        self.transport.capture_confirmed_start.return_value = ('paired frame', self.sample, np.eye(3))
+        self.transport.servo.advance.return_value = self.sample
+        self.policy = Mock(checkpoint_sha256='test')
+        self.policy.config = SimpleNamespace(control_period=0.05, max_steps=1600)
+        self.policy.calibration = SimpleNamespace(T_flange_tcp=np.eye(4))
+        self.policy.start.return_value = dict(
+            status='policy_request',
+            cycle=0,
+            scheduled_s=2.0,
+            action=[0.25, 0.0, 0.0, -0.1],
+            sim_envelope_ik_candidate_base_m=[0.3002, 0.0, 0.04],
+            jaw_target_m=0.05985,
+        )
+        self.policy.step.return_value = dict(
+            status='hold_estimated_requires_independent_confirmation', physical_success=None
+        )
+
+    def test_human_cancellation_precedes_capture_and_transmission(self):
+        with self.assertRaisesRegex(MotionSafetyError, '未获人工确认'):
+            execute_ppo_grasp(
+                self.policy, self.transport, self.limits, lambda *_: False, reach=self.stage_fixtures()[0]
+            )
+        self.transport.capture_confirmed_start.assert_not_called()
+        self.transport.servo.advance.assert_not_called()
+
+    def test_ambiguous_transmission_failure_stops(self):
+        self.transport.servo.advance.side_effect = TimeoutError('late receiver')
+        with self.assertRaisesRegex(TimeoutError, 'late receiver'):
+            execute_ppo_grasp(
+                self.policy, self.transport, self.limits, lambda *_: True, reach=self.stage_fixtures()[0]
+            )
+        self.transport.servo.stop_and_hold.assert_called_once_with('ppo_fault', fault=True)
+        self.policy.step.assert_not_called()
+
+    def stage_fixtures(self):
+        target = np.array([0.31, 0.0, 0.01])
+        at_pregrasp = replace(self.sample, tcp_base_m=target, tcp_reference_base_m=target)
+        self.transport.pregrasp_target = target
+        self.transport.preview_reach.return_value = dict(
+            pregrasp_tcp_base_m=target.tolist(), cube_center_base_m=[0.31, 0.0, -0.02]
+        )
+        self.transport.site = SimpleNamespace(motion=self.limits, geometry=SimpleNamespace(pregrasp_clearance_m=0.02))
+        self.transport.servo.is_settled.return_value = True
+        self.transport.capture_lift_start.return_value = ('new frame', at_pregrasp, np.eye(3))
+        self.transport.servo.advance.return_value = at_pregrasp
+        self.transport.servo.feedback.cycle = 0
+        self.transport.servo.feedback.scheduled_s = 2.0
+        self.policy.control_period_s = 0.1
+        reach = Mock(checkpoint_sha256='separate reach', max_steps=3)
+        reach.config = SimpleNamespace(initial_width=0.06)
+        reach.request.return_value = dict(
+            raw_action=[1.0, 1.0, 1.0],
+            action=[1.0, 1.0, 1.0],
+            tcp_candidate_base_m=[0.3002, 0.0, 0.04],
+            jaw_target_m=0.06,
+        )
+        return reach, at_pregrasp
+
+    def test_lift_receives_a_new_frame_only_after_reach_settles(self):
+        reach, at_pregrasp = self.stage_fixtures()
+        log = Mock()
+
+        def confirm(action, details):
+            self.transport.preview_reach.assert_called_once()
+            self.transport.capture_confirmed_start.assert_not_called()
+            self.assertEqual(action, 'ppo_grasp')
+            self.assertEqual(details['pregrasp_tcp_base_m'], self.transport.pregrasp_target.tolist())
+            return True
+
+        result = execute_ppo_grasp(self.policy, self.transport, self.limits, confirm, reach=reach, log=log)
+        self.transport.capture_confirmed_start.assert_called_once_with(
+            self.transport.check_ready.return_value, reach_preview=self.transport.preview_reach.return_value
+        )
+        reach.request.assert_called_once_with(self.sample, self.transport.pregrasp_target)
+        self.assertEqual(self.transport.servo.advance.call_args_list[0].kwargs['jaw_target_m'], 0.06)
+        self.assertIs(self.policy.start.call_args.args[1], at_pregrasp)
+        self.assertEqual(self.policy.start.call_args.args[0], 'new frame')
+        self.assertEqual(
+            [call.args[0] for call in log.stage.call_args_list],
+            ['awaiting_ppo_confirmation', 'ppo_reach', 'pregrasp', 'ppo_lift'],
+        )
+        self.assertEqual(result['ppo_reach_arrival']['error_m'], 0.0)
+
+    def test_rejected_target_precedes_confirmation_and_transmission(self):
+        reach, _ = self.stage_fixtures()
+        self.transport.preview_reach.side_effect = MotionSafetyError('夹持位超出现场范围')
+        confirm = Mock(return_value=True)
+        with self.assertRaisesRegex(MotionSafetyError, '夹持位'):
+            execute_ppo_grasp(self.policy, self.transport, self.limits, confirm, reach=reach)
+        confirm.assert_not_called()
+        self.transport.capture_confirmed_start.assert_not_called()
+        self.transport.servo.advance.assert_not_called()
+
+    def test_reach_timeout_and_failed_handoff_both_prevent_lift(self):
+        reach, _ = self.stage_fixtures()
+        with self.subTest(error='outside reach budget'):
+            self.transport.servo.feedback.cycle = reach.max_steps
+            with self.assertRaisesRegex(HardwareTimeout, '预夹取位'):
+                execute_ppo_grasp(self.policy, self.transport, self.limits, Mock(return_value=True), reach=reach)
+            self.transport.capture_lift_start.assert_not_called()
+            self.policy.start.assert_not_called()
+        with self.subTest(error='stale pregrasp capture'):
+            self.transport.servo.feedback.cycle = 0
+            self.transport.capture_lift_start.side_effect = MotionSafetyError('预夹取复拍失败')
+            with self.assertRaisesRegex(MotionSafetyError, '复拍失败'):
+                execute_ppo_grasp(self.policy, self.transport, self.limits, Mock(return_value=True), reach=reach)
+            self.policy.start.assert_not_called()
+        self.assertEqual(
+            [call.args for call in self.transport.servo.stop_and_hold.call_args_list],
+            [('ppo_fault',), ('ppo_fault',)],
+        )
+
+
+class TransportRegressionTests(unittest.TestCase):
+    def test_jaw_position_can_finish_with_unchanged_encoder_inside_tolerance(self):
+        transport = RealManCartesianServo.__new__(RealManCartesianServo)
+        transport._jaw_sent_at = 1.0
+        transport._jaw_before_command = SimpleNamespace(mode=2, opening_raw=436, timestamp_s=0.98)
+        transport._last_jaw = transport._jaw_before_command
+        transport._jaw_command_direction = 'closing'
+        transport._jaw_command_width_m = 0.03168
+        transport._record = Mock()
+        stopped = SimpleNamespace(mode=2, opening_raw=436, timestamp_s=1.31)
+        self.assertFalse(transport._jaw_position_complete(stopped, 0.03211409))
+        transport._last_jaw = SimpleNamespace(mode=2, opening_raw=436, timestamp_s=1.2)
+        self.assertTrue(transport._jaw_position_complete(stopped, 0.03211409))
+        self.assertFalse(transport._jaw_position_complete(stopped, 0.0325))
+        self.assertFalse(transport._jaw_position_complete(SimpleNamespace(mode=4, opening_raw=436), 0.03211409))
+
+    def test_continuous_grip_pauses_until_force_recovers_at_the_same_opening(self):
+        transport = RealManCartesianServo.__new__(RealManCartesianServo)
+        transport._force_pick_at = 1.0
+        transport._grip_verified = False
+        transport._grip_loss_at = None
+        transport._record = Mock()
+        transport.gripper_limits = SimpleNamespace(held_feedback_raw=(241, 264))
+        transport.gripper = SimpleNamespace(has_grip=lambda jaw: jaw.mode == 6 and jaw.force_g >= 140)
+        held = GripperState(True, True, 259, 144, 24, 6, 0, 1.5)
+        rebuilding = replace(held, timestamp_s=1.6, mode=4, force_g=4)
+        self.assertTrue(transport._check_grip_feedback(held))
+        self.assertFalse(transport._check_grip_feedback(rebuilding))
+        self.assertEqual(transport._grip_loss_at, rebuilding.timestamp_s)
+        self.assertTrue(transport._check_grip_feedback(replace(held, timestamp_s=1.8)))
+        self.assertIsNone(transport._grip_loss_at)
+        self.assertFalse(transport._check_grip_feedback(replace(rebuilding, timestamp_s=1.9)))
+        with self.assertRaisesRegex(MotionSafetyError, '持续力控夹持未恢复'):
+            transport._check_grip_feedback(replace(rebuilding, timestamp_s=2.6))
+
+    def test_jaw_stop_uses_idle_readback_independently_of_the_requested_gap(self):
+        transport = RealManCartesianServo.__new__(RealManCartesianServo)
+        transport.arm = SimpleNamespace(timeout_ms=500)
+        transport.gripper_limits = SimpleNamespace(completion_timeout_s=20.0)
+        transport._arm_sent, transport._jaw_sent = False, True
+        transport._jaw_sent_at, transport._force_pick_at = 1.0, None
+        transport.feedback = Mock()
+        transport._record = Mock()
+        transport._read_jaw = Mock(
+            side_effect=[
+                SimpleNamespace(mode=2, opening_raw=436, timestamp_s=1.26),
+                SimpleNamespace(mode=2, opening_raw=435, timestamp_s=1.31),
+                SimpleNamespace(mode=2, opening_raw=436, timestamp_s=1.38),
+            ]
+        )
+        with (
+            patch('realman_rl_simtoreal.hardware.servo.monotonic', return_value=1.25),
+            patch('realman_rl_simtoreal.hardware.servo.sleep'),
+        ):
+            transport.stop_and_hold('ppo_fault', fault=True)
+        self.assertEqual(
+            [call.args[0] for call in transport._record.call_args_list],
+            ['stop_requested', 'jaw_stop_confirmed', 'stop_confirmed'],
+        )
+
+    def test_idle_opening_mode_uses_measured_gap_before_accepting_handoff(self):
+        transport = RealManCartesianServo.__new__(RealManCartesianServo)
+        transport._initial_width = 0.06
+        transport._initial_gap_tolerance = 0.001
+        transport.gaps = load_gripper_calibration(ROOT / 'real_data/calibration/gripper_gap.onsite_ppo.json')
+        reopened = SimpleNamespace(mode=1, opening_raw=837)
+        self.assertAlmostEqual(transport._initial_jaw_width(reopened), 0.06016, places=5)
+        with self.assertRaisesRegex(MotionSafetyError, '60 mm'):
+            transport._initial_jaw_width(SimpleNamespace(mode=5, opening_raw=837))
+        with self.assertRaisesRegex(MotionSafetyError, '60 mm'):
+            transport._initial_jaw_width(SimpleNamespace(mode=1, opening_raw=900))
+
+    def test_submillimetre_readback_tolerance_only_applies_to_the_measured_floor(self):
+        limits = MotionLimits((0.0, -0.1, -0.02755), (0.5, 0.1, 0.2), np.eye(4), 1, 0.005, 0.01, 5.0)
+        actual = np.array([0.322243125, -0.021588664, -0.027551696])
+        target = np.array([0.322450777, -0.021600275, -0.02740])
+        sample = CartesianFeedback(1.0, actual, np.zeros(3), 0.035, 0.0, 0.035, target, 1.0)
+        guard_cartesian_feedback(sample, limits, check_speed=False)
+        with self.assertRaisesRegex(MotionSafetyError, '已接受 TCP 参考'):
+            guard_cartesian_feedback(replace(sample, tcp_reference_base_m=actual), limits, check_speed=False)
+        with self.assertRaisesRegex(MotionSafetyError, '实测 TCP'):
+            guard_cartesian_feedback(
+                replace(sample, tcp_base_m=actual - [0.0, 0.0, 0.0002]), limits, check_speed=False
+            )
+
+    def test_settled_segment_accepts_small_tracking_error_after_stationary_readback(self):
+        transport = RealManCartesianServo.__new__(RealManCartesianServo)
+        limits = MotionLimits((0.0, -0.1, -0.02755), (0.5, 0.1, 0.2), np.eye(4), 1, 0.005, 0.01, 5.0)
+        transport.limits = limits
+        transport._record = Mock()
+        actual = np.array([0.322243125, -0.021588664, -0.027551696])
+        target = np.array([0.322450777, -0.021600275, -0.02740])
+        transport._pending = (actual + [0.0, 0.0, 0.0001], target, np.zeros(6), 0.0)
+        transport._last_trajectory = 0
+        last_flange = np.eye(4)
+        last_flange[:3, 3] = actual
+        transport._last_arm = SimpleNamespace(T_base_flange=last_flange)
+        with patch('realman_rl_simtoreal.hardware.servo.monotonic', return_value=0.20):
+            transport._check_pending_arm(actual, 0)
+            self.assertIsNotNone(transport._pending)
+        with patch('realman_rl_simtoreal.hardware.servo.monotonic', return_value=0.35):
+            transport._check_pending_arm(actual, 0)
+            self.assertIsNotNone(transport._pending)  # About 0.257 mm from the target.
+            closer = actual + [0.00002, 0.0, 0.0]
+            transport._check_pending_arm(closer, 0)
+        self.assertIsNone(transport._pending)
+
+    def test_confirmation_keeps_the_displayed_reach_goal_and_rejects_target_changes(self):
+        transport = GraspSession.__new__(GraspSession)
+        transport.arm = Mock()
+        transport.servo = Mock()
+        transport.site = SimpleNamespace(geometry=SimpleNamespace(max_target_shift_m=0.003))
+        transport.pregrasp_target = None
+        preview = dict(cube_center_base_m=[0.329, -0.022, -0.030], pregrasp_tcp_base_m=[0.329, -0.022, -0.00605])
+        transport._capture_start = Mock()
+        with patch('realman_rl_simtoreal.deployment.require_grip_plus'):
+            transport._capture_start.return_value = (
+                None,
+                None,
+                dict(final_cube_center_base_m=[0.329, -0.026, -0.030]),
+            )
+            with self.assertRaisesRegex(MotionSafetyError, '确认期间方块中心偏移'):
+                transport.capture_confirmed_start({'collision_stage': 4}, reach_preview=preview)
+            transport.servo.hold_jaw_above.assert_not_called()
+            transport._capture_start.return_value = (
+                None,
+                None,
+                dict(final_cube_center_base_m=[0.329, -0.0225, -0.030]),
+            )
+            transport.capture_confirmed_start({'collision_stage': 4}, reach_preview=preview)
+        np.testing.assert_array_equal(transport.pregrasp_target, preview['pregrasp_tcp_base_m'])
+        transport.servo.hold_jaw_above.assert_called_once_with(preview['pregrasp_tcp_base_m'][2])
+
+    def test_feedback_timeout_discards_old_reply_and_waits_for_fresh_slot(self):
+        record = Mock()
+        feedback = FeedbackCycle(Mock(), 100, period_s=0.1, tolerance_s=0.02, max_skipped_cycles=1, record=record)
+        feedback.start(0.0)
+        jaw = Mock(side_effect=(HardwareTimeout('read timeout'), 'late', 'current'))
+        t = [0.0]
+
+        def wait(seconds):
+            t[0] += seconds
+
+        def read_sample(*, ik_fraction, release_s, cycle):
+            if release_s == 0.1:
+                feedback.read('jaw', jaw)
+            self.assertEqual(jaw.call_count, 3)
+            self.assertEqual(ik_fraction, 0.0)
+            self.assertEqual(cycle, 2)
+            return ('fresh', None)
+
+        with (
+            patch('realman_rl_simtoreal.hardware.servo.monotonic', side_effect=lambda: t[0]),
+            patch('realman_rl_simtoreal.hardware.servo.sleep', side_effect=wait),
+        ):
+            self.assertEqual(feedback.read_next(read_sample, 0.02, 1.0), 'fresh')
+        self.assertEqual(feedback.cycle, 2)
+        self.assertEqual(feedback.skipped_cycles, 1)
+        self.assertEqual(
+            [call.args[0] for call in record.call_args_list], ['feedback_missed', 'feedback_resynchronized']
+        )
+
+    def test_speed_window_tolerates_poll_jitter_but_blocks_sustained_overspeed(self):
+        speed = MotionSpeedMonitor(0.005, 10.0)
+
+        def sample(t, x):
+            state = SimpleNamespace(
+                request_start_s=t, request_end_s=t + 0.003, timestamp_s=t + 0.0015, joint_deg=np.zeros(6)
+            )
+            speed.observe(state, np.array([x, 0.0, 0.0]))
+
+        sample(0.0, 0.0)
+        sample(0.02, 0.0002)  # A 10 mm/s two-sample estimate within the position/time uncertainty.
+        sample(0.13, 0.00055)
+        with self.assertRaisesRegex(MotionSafetyError, '线速度'):
+            sample(0.26, 0.0018)
+
+    def test_joint_planner_routes_around_collision_from_a_nonzero_start(self):
+        start, goal = np.array([-0.7, 0.0]), np.array([0.7, 0.0])
+        bounds = np.ones(2)
+
+        def edge_is_safe(a, b):
+            samples = joint_edge_samples(a, b, 0.02)
+            return np.all(np.linalg.norm(samples, axis=1) >= 0.25)
+
+        mode, route = find_observation_route(start, goal, -bounds, bounds, edge_is_safe)
+        self.assertEqual(mode, 'rrt_connect')
+        self.assertGreater(len(route), 1)
+        self.assertTrue(all(edge_is_safe(a, b) for a, b in zip([start, *route], route)))
+        np.testing.assert_array_equal(route[-1], goal)
+
+    def test_force_pick_requires_pregrasp_handoff_and_calibrated_closing_feedback(self):
+        transport = RealManCartesianServo.__new__(RealManCartesianServo)
+        transport._record = None
+        transport._reach_floor_m = None
+        transport._grip_verified = False
+        transport._force_pick_at = None
+        transport._grip_loss_at = None
+        transport._width_m = 0.022
+        transport._force_grip_gate = None
+        transport.gripper_limits = SimpleNamespace(empty_closed_feedback_raw=-2, completion_timeout_s=5)
+        transport.gripper = Mock()
+        transport.gripper.has_grip.return_value = False
+        grasp_tcp = np.array([0.32, 0.0, -0.026])
+        self.assertFalse(transport._requires_force_pick(grasp_tcp, 0.019))
+        transport.enable_grasp(ForceGripWindow(np.array([0.32, 0.0]), 0.02, -0.026, 0.003))
+        self.assertFalse(transport._requires_force_pick(np.array([0.32, 0.0, -0.006]), 0.019))
+        self.assertFalse(transport._requires_force_pick(grasp_tcp, 0.03))
+        self.assertTrue(transport._requires_force_pick(grasp_tcp, 0.019))
+        transport.hold_jaw_above(-0.006)
+        self.assertFalse(transport._requires_force_pick(grasp_tcp, 0.019))
+        transport.enable_grasp(ForceGripWindow(np.array([0.32, 0.0]), 0.02, -0.026, 0.003))
+        transport._force_pick_at = 1.0
+        empty = SimpleNamespace(mode=2, opening_raw=-2, timestamp_s=1.2)
+        with self.assertRaisesRegex(MotionSafetyError, '方块未夹住'):
+            transport._check_grip_feedback(empty)
+        transport.gripper.has_grip.return_value = True
+        held = SimpleNamespace(mode=6, opening_raw=250, force_g=150, timestamp_s=1.5)
+        transport._check_grip_feedback(held)
+        self.assertTrue(transport._grip_verified)
+        self.assertIsNone(transport._force_pick_at)
+        self.assertFalse(transport._requires_force_pick(grasp_tcp, 0.019))

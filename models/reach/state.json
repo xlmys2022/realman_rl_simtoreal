@@ -1,0 +1,10 @@
+{
+  "algorithm": "PPO",
+  "actual_timesteps": 16384,
+  "epoch_updates": 320,
+  "optimizer_steps": 2560,
+  "trained_rollouts": 32,
+  "completed_update_stage": true,
+  "stage_kind": "post_update",
+  "config_sha256": "124c106824adba8b423ac1277cac2cc3f7f43f34fbb94e379c68da547eaf92c1"
+}

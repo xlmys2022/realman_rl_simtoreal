@@ -1,0 +1,213 @@
+{
+  "task": "insertion",
+  "environment": {
+    "physics_timestep": 0.001,
+    "control_period": 0.05,
+    "tcp_request_speed_limit_m_s": 0.047,
+    "joint_step": 0.00872,
+    "cartesian_smoothing": 1.0,
+    "max_reference_lag": 0.005,
+    "max_rotation_lag": 0.045,
+    "workspace_low": [
+      0.305,
+      -0.04,
+      0.7925000000000001
+    ],
+    "workspace_high": [
+      0.395,
+      0.04,
+      0.885
+    ],
+    "hold_seconds": 0.5,
+    "max_steps": 160,
+    "uncertainty": 4,
+    "observation_mode": "initial_only",
+    "history_steps": 16
+  },
+  "seed": 4127,
+  "n_envs": 12,
+  "contract": {
+    "task": "insertion_v3",
+    "guide": "contact_travel_v2",
+    "fields": [
+      [
+        "slot_error",
+        2
+      ],
+      [
+        "height",
+        2
+      ],
+      [
+        "gap",
+        1
+      ],
+      [
+        "yaw",
+        2
+      ],
+      [
+        "tilt_yaw",
+        3
+      ],
+      [
+        "side_positions",
+        4
+      ],
+      [
+        "jaw",
+        1
+      ],
+      [
+        "wrench",
+        6
+      ],
+      [
+        "tracking",
+        3
+      ],
+      [
+        "base",
+        6
+      ],
+      [
+        "previous",
+        6
+      ],
+      [
+        "guide",
+        10
+      ],
+      [
+        "initial_xy_gap",
+        5
+      ],
+      [
+        "fresh",
+        2
+      ],
+      [
+        "vision_age",
+        2
+      ],
+      [
+        "confidence",
+        2
+      ],
+      [
+        "interaction",
+        480
+      ]
+    ],
+    "frame": [
+      [
+        "wrench",
+        6
+      ],
+      [
+        "tracking",
+        3
+      ],
+      [
+        "jaw",
+        1
+      ],
+      [
+        "action",
+        6
+      ],
+      [
+        "commanded",
+        6
+      ],
+      [
+        "executed",
+        6
+      ],
+      [
+        "ik_fraction",
+        1
+      ],
+      [
+        "valid",
+        1
+      ]
+    ],
+    "history_steps": 16,
+    "actions": [
+      "across",
+      "along",
+      "lift",
+      "pitch",
+      "yaw",
+      "compliance"
+    ],
+    "action_scale": [
+      0.0012,
+      0.00075,
+      0.0016,
+      0.012,
+      0.014,
+      0.00065
+    ],
+    "motion_scale": [
+      0.0018,
+      0.0018,
+      0.0026,
+      0.014,
+      0.014,
+      0.018
+    ],
+    "scene": "6605ba203d3826d0e72f81639bf243c322fb015bd0d18c429a447b88d7b25bc3",
+    "calibration": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26",
+    "support": "two_8mm_rails",
+    "observation_mode": "initial_only",
+    "control_period": 0.05,
+    "observation_tcp": [
+      0.306,
+      -0.039,
+      0.876
+    ],
+    "hsv": [
+      [
+        [
+          98,
+          100,
+          35
+        ],
+        [
+          121,
+          255,
+          255
+        ]
+      ],
+      [
+        [
+          71,
+          100,
+          35
+        ],
+        [
+          94,
+          255,
+          255
+        ]
+      ]
+    ]
+  },
+  "batch_size": 128,
+  "steps": 128,
+  "focus_contact": true,
+  "versions": {
+    "torch": "2.14.0+cpu",
+    "mujoco": "3.17.0",
+    "numpy": "2.4.6",
+    "stable-baselines3": "2.9.2",
+    "opencv-python-headless": "5.0.0.93"
+  },
+  "parent": {
+    "sha256": "73e62936c296a2b15212f9eed11d0f1a4e7ff9eed0ed775117531a5c8b9e3f18",
+    "timesteps": 36864
+  },
+  "run": "force_4127"
+}

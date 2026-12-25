@@ -1,0 +1,476 @@
+{
+  "robot_model": "RML63II-6FB",
+  "hardware_profile": {
+    "recorded_on": "2026-11-24",
+    "model": "RML63-6FB",
+    "arm_dof": 6,
+    "arm_generation": "II",
+    "sdk_arm_model_value": 3,
+    "sdk_force_type": "ISF",
+    "controller_generation": 3,
+    "platform_name": "RM_ARM",
+    "platform": {
+      "version": "V1.7.0",
+      "revision": null,
+      "build_time": "2025-03-10T20:42:49"
+    },
+    "pendant_server": {
+      "version": "V1.7.0",
+      "revision": "15db53f",
+      "build_time": null
+    },
+    "pendant_web": {
+      "version": "V1.7.0",
+      "revision": "6fc7c5e6",
+      "build_time": null
+    },
+    "pendant_build_time": "2025-03-10T20:43:59",
+    "controller_plan": {
+      "version": "V1.7.0",
+      "revision": "b34c631",
+      "build_time": "2025-03-10T20:43:18"
+    },
+    "controller_control": {
+      "version": "V1.7.0",
+      "revision": "1a610b9",
+      "build_time": "2025-03-10T20:43:02"
+    },
+    "controller_algorithm": {
+      "version": "V1.5.2",
+      "revision": "0cabec5b",
+      "build_time": null
+    },
+    "dynamics_model_version": 2,
+    "joint_firmware": [
+      "Vd5.1.0",
+      "Vd5.1.0",
+      "Vd5.1.0",
+      "Vd5.1.0",
+      "Vd5.1.0",
+      "Ve5.1.0"
+    ],
+    "tool_interface_board_version": "V1.9.8",
+    "controller_api2_release": "1.0.7",
+    "observed_sdk_version": "1.1.7",
+    "controller_dh": {
+      "d_m": [
+        0.172,
+        0.0,
+        0.0,
+        0.405,
+        0.0,
+        0.1322
+      ],
+      "a_m": [
+        0.0,
+        -0.086,
+        0.38,
+        0.069,
+        0.0,
+        0.0
+      ],
+      "alpha_deg": [
+        0.0,
+        -90.0,
+        0.0,
+        90.0,
+        -90.0,
+        -90.0
+      ],
+      "offset_deg": [
+        0.0,
+        -90.0,
+        90.0,
+        0.0,
+        180.0,
+        180.0
+      ]
+    },
+    "joint_min_deg": [
+      -178.0,
+      -178.0,
+      -178.0,
+      -178.0,
+      -178.0,
+      -360.0
+    ],
+    "joint_max_deg": [
+      178.0,
+      178.0,
+      145.0,
+      178.0,
+      178.0,
+      360.0
+    ],
+    "joint_max_speed_deg_s": [
+      180.0,
+      180.0,
+      225.0,
+      225.0,
+      225.0,
+      225.0
+    ],
+    "packing_joints_deg": null
+  },
+  "source_revision": "776c1a7dd668ba67bfb03636015c59c8ef6e1b43",
+  "asset_sha256": {
+    "upstream/LICENSE": "3b90eff737214780f85c57b20a69ae29abe05fc0b7053125c938367732776116",
+    "upstream/meshes/base_link.STL": "04adf0f870c85f153f5f17242c7da72f410d47bf4eecfb70bb5a88f77b98ae7e",
+    "upstream/meshes/link_1.STL": "1e8984a8ac5639316a0666a2c99b0ba0d24be015fc3a39237ae4b745ef072dcf",
+    "upstream/meshes/link_2.STL": "d882657b691c455211503fa69bcadc7da8cdc1cd78bdb1542ea5589b29eab56c",
+    "upstream/meshes/link_3.STL": "f51ab650ad77875f80d12e1736cab4fd48ec0bcabc6db81698eb78a1bf8b4e45",
+    "upstream/meshes/link_4.STL": "5d450e975e51ea01e843b60459746bf938bcb703927d5c4e9052019a4110d2ea",
+    "upstream/meshes/link_5.STL": "b8f0fc155af8351b2766eb0f215105a9ee677985d29b9fb9465be7dc4c9551d7",
+    "upstream/meshes/link_6.STL": "dbb493de0f6abf26349654afafefa6a7411055049af763e71458ace29d4d9d2f",
+    "upstream/package.xml": "d5ee29419860cf79acdeee7e5af8e635ee3ad4e34f7258a658fb2308c2262f45",
+    "upstream/urdf/RML63II-6FB.urdf": "259d9a35ce8dafb482599bc6ce9c52d2c4d54305884d446ec82bc654d90174f8"
+  },
+  "urdf_candidates": {
+    "RML63II-6FB": {
+      "cad_joint_1_origin_m": "0 0 0.172",
+      "cad_joint_6_origin_m": "0 0.1323 0",
+      "near_zero": [
+        {
+          "position_m": [
+            -0.01698060700289947,
+            -0.00010967076144406923,
+            1.0892970841755545
+          ],
+          "error_mm": 0.1491503969487258
+        },
+        {
+          "position_m": [
+            -0.017022440686414498,
+            -0.0001096040700171599,
+            1.0893019013281386
+          ],
+          "error_mm": 0.1483458745095759
+        }
+      ]
+    },
+    "RML63II-6FB-V": {
+      "cad_joint_1_origin_m": "0 0 0.172",
+      "cad_joint_6_origin_m": "0 0.1548 0",
+      "near_zero": [
+        {
+          "position_m": [
+            -0.01698044171242309,
+            -0.0001096710575767386,
+            1.1117970841749474
+          ],
+          "error_mm": 22.601350267973142
+        },
+        {
+          "position_m": [
+            -0.01702345348730986,
+            -0.00010960245702966514,
+            1.1118019013053437
+          ],
+          "error_mm": 22.59917114443057
+        }
+      ]
+    },
+    "RML63III-6FB": {
+      "cad_joint_1_origin_m": "0 0 0.1625",
+      "cad_joint_6_origin_m": "0 0.1323 0",
+      "near_zero": [
+        {
+          "position_m": [
+            -0.01698051987456021,
+            7.60360612591266e-07,
+            1.0797970841755544
+          ],
+          "error_mm": 9.398915867464886
+        },
+        {
+          "position_m": [
+            -0.017022353611234376,
+            7.601180890699547e-07,
+            1.0798019013281386
+          ],
+          "error_mm": 9.401110111713216
+        }
+      ]
+    },
+    "RML63II-6F-V": {
+      "cad_joint_1_origin_m": "0 0 0.172",
+      "cad_joint_6_origin_m": "0 0.1666 0",
+      "near_zero": [
+        {
+          "position_m": [
+            -0.016980355026751034,
+            -0.00010967121288187187,
+            1.1235970841746288
+          ],
+          "error_mm": 34.40125899703115
+        },
+        {
+          "position_m": [
+            -0.017023984645112764,
+            -0.00010960161110733455,
+            1.123601901293389
+          ],
+          "error_mm": 34.3990783612723
+        }
+      ]
+    }
+  },
+  "new_flange_readback_error_mm": [
+    0.005116586874778198,
+    0.009327365527016475
+  ],
+  "archived_legacy_assets_sha256": "1ef225bf0be4521ba29b60610482688cec368ecf1c75645b4a93e49b13d4a271",
+  "regenerated_scene_sha256": "dcd9c25eba572c1d0b86de78618b78f386b13ae7d194bc0a21c0142635991201",
+  "controller_dh_fk": {
+    "max_position_error_m": 3.240887508619137e-16,
+    "max_rotation_error_rad": 5.388942953961884e-16,
+    "all_within_tolerance": true
+  },
+  "sdk_self_fk_ik_successes": 36,
+  "simulation_self_fk_ik_successes": 27,
+  "frames": {
+    "units": "m and rotation matrices",
+    "world_from_base": [
+      [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        0.75
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "flange_from_mount": [
+      [
+        1.0,
+        -3.046172864018508e-20,
+        -2.5814782870065543e-26,
+        -2.0648434194159984e-28
+      ],
+      [
+        -3.046172864018508e-20,
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        -2.5814782870065543e-26,
+        0.0,
+        1.0,
+        0.008000000000000007
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "flange_from_grasp_tcp_at_20mm": [
+      [
+        1.0,
+        -3.046172864018508e-20,
+        -2.5814782870065543e-26,
+        1.387778780383495e-17
+      ],
+      [
+        -3.046172864018508e-20,
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        -2.5814782870065543e-26,
+        0.0,
+        1.0,
+        0.15415867628545543
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "flange_from_camera_mount": [
+      [
+        -1.523086432008073e-20,
+        -1.0,
+        -1.2910004536781316e-26,
+        0.08450000000000002
+      ],
+      [
+        1.0,
+        1.5230864320080734e-20,
+        0.0,
+        0.0325
+      ],
+      [
+        0.0,
+        1.290472902947765e-26,
+        1.0,
+        -0.035519999999999996
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "base_from_opencv_camera": [
+      [
+        2.220446049250313e-16,
+        -1.0,
+        3.4906621806417416e-10,
+        0.13249999991650427
+      ],
+      [
+        -1.0,
+        -2.220446049250313e-16,
+        4.44089209875912e-16,
+        0.08450000000000008
+      ],
+      [
+        -4.440892098242132e-16,
+        -3.4906621806417416e-10,
+        -1.0,
+        0.5396786761750236
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "flange_adapter_nominal_signed_clearance_m": -2.962188088159705e-11
+  },
+  "vision_cli_fixed": {
+    "episodes": 1,
+    "successes": 1,
+    "success_rate": 1.0,
+    "safety_failures": 0
+  },
+  "physical_tcp_and_hand_eye_calibrated": false,
+  "ik": {
+    "simulation_samples": 36,
+    "simulation_by_initial_seed": {
+      "home": [
+        9,
+        9
+      ],
+      "near": [
+        9,
+        9
+      ],
+      "other_elbow": [
+        9,
+        9
+      ],
+      "far": [
+        0,
+        9
+      ]
+    },
+    "nominal_sdk_samples": 36,
+    "nominal_sdk_near_limit_samples": 12,
+    "nominal_sdk_near_limit_successes": 11,
+    "safety_audits_passed": true,
+    "audit_log": "ik.json"
+  },
+  "joint_and_actuator_limits_match_controller": true,
+  "fixed_observation_startups": {
+    "table_down": {
+      "target_joints_deg": [
+        0.0,
+        -31.7266651,
+        91.96456974,
+        0.0,
+        119.76209534,
+        90.0
+      ],
+      "target_tcp_world_m": [
+        0.1,
+        0.0,
+        1.1
+      ],
+      "final_tcp_position_error_m": 2.9862386165959206e-07,
+      "simulated_seconds": 22.70000000000476,
+      "executed_physics_steps": 22700,
+      "policy_actions": 0,
+      "arm_actuator_saturated_steps": 0,
+      "audit_log": "startup_down.json"
+    },
+    "forward": {
+      "target_joints_deg": [
+        0.0,
+        -92.67821475,
+        136.26946672,
+        0.0,
+        46.40874803,
+        90.0
+      ],
+      "target_tcp_world_m": [
+        0.15,
+        0.0,
+        1.15
+      ],
+      "final_tcp_position_error_m": 2.0389490026739054e-07,
+      "simulated_seconds": 25.80000000000855,
+      "executed_physics_steps": 25800,
+      "policy_actions": 0,
+      "arm_actuator_saturated_steps": 0,
+      "audit_log": "startup_forward.json"
+    }
+  },
+  "vision_transfer": {
+    "new_optimizer_updates": 0,
+    "episodes": {
+      "fixed": {
+        "seed": 997000,
+        "clearance_m": 0.029671105791593332,
+        "physical_hold_s": 3.5700000000000003,
+        "visual_hold_s": 3.0000000000143245,
+        "policy_steps": 1513,
+        "safety_failure": false,
+        "success": true
+      },
+      "random2cm": {
+        "seed": 997100,
+        "clearance_m": 0.029690381900395506,
+        "physical_hold_s": 3.593,
+        "visual_hold_s": 3.0000000000143245,
+        "policy_steps": 1523,
+        "safety_failure": false,
+        "success": true
+      }
+    }
+  },
+  "regression": {
+    "unique_tests": 507,
+    "initial_passes": 496,
+    "initial_failures": 11,
+    "rechecks_passed": 12,
+    "initial_failures_passing_on_recheck": 11,
+    "remaining_failures": 0,
+    "initial_log": "regression_initial.log",
+    "recheck_log": "regression_rechecks.log"
+  }
+}

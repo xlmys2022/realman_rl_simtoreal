@@ -1,0 +1,58 @@
+{
+  "scope": "field_observations_not_a_metric_calibration",
+  "gripper": "EG2-4C2",
+  "current": {
+    "date": "2026-11-30",
+    "open_feedback_raw": 1001,
+    "open_gap_mm_approx": 71,
+    "pendant_opening_controls": ["release", "close"],
+    "tool_power_v": 24,
+    "rm_arm_plus_enabled": false,
+    "rm_arm_plus_baud_display_bps": 115200,
+    "rs485_rtu_mode_verified": false,
+    "rs485_device_address": null,
+    "source": "User measurement, end-effector control screenshot and onsite_telemetry_20261130.json"
+  },
+  "historical": [
+    {
+      "state": "empty_closed",
+      "feedback_raw": -2,
+      "gap_m": null,
+      "source": "../realman_installation/onsite_empty_closed_20261126.json"
+    },
+    {
+      "state": "holding_same_size_cube",
+      "cube_edge_m": 0.02,
+      "feedback_raw": 241,
+      "force_g": 787,
+      "source": "../realman_installation/control_readonly_20261126.json"
+    },
+    {
+      "state": "holding_same_size_cube",
+      "cube_edge_m": 0.02,
+      "feedback_raw": 264,
+      "force_g": 140,
+      "source": "../realman_installation/onsite_grasp_held_20261127.json"
+    }
+  ],
+  "position_calibration_progress": {
+    "sdk_version": "1.1.7",
+    "source": "2026-11-30 operator measurements and SDK replies in chat",
+    "closing": [
+      {"command_raw": 950, "gap_mm": 68, "reported_actpos": 949, "paired_actpos": 949},
+      {"command_raw": 850, "gap_mm": 61, "reported_actpos": 949, "paired_actpos": 849, "paired_from_next_reply": true},
+      {"command_raw": 650, "gap_mm": 47.5, "reported_actpos": 849, "paired_actpos": null},
+      {"command_raw": 450, "gap_mm": 33, "reported_actpos": 448, "paired_actpos": 448},
+      {"command_raw": 300, "gap_mm": 22, "reported_actpos": 448, "paired_actpos": 299, "paired_from_next_reply": true},
+      {"command_raw": 150, "gap_mm": 11, "reported_actpos": 299, "paired_actpos": 148, "paired_from_next_reply": true},
+      {"command_raw": 20, "gap_mm": 1, "gap_approximate": true, "reported_actpos": 148, "paired_actpos": 18, "paired_from_next_reply": true}
+    ],
+    "opening": [],
+    "first_opening_reply": {"command_raw": 650, "mode": 2, "reported_actpos": 18},
+    "operator_confirmed_command_gap_pairings": true,
+    "opening_curve_for_initial_run": "reuse_closing",
+    "pairing_note": "Several first replies gave the preceding stationary position. The next-reply matches are inferred from the chronological command and physical measurement sequence. The closing 650-point has only a command and gap measurement."
+  },
+  "command_gap_mapping_measured": true,
+  "bidirectional_feedback_gap_mapping_measured": false
+}

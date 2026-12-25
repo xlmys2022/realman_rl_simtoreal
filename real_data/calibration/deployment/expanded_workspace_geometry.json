@@ -1,0 +1,35 @@
+{
+  "scope": "offline_calibrated_workcell_geometry",
+  "xy_center_base_m": [
+    0.33423,
+    -0.00965
+  ],
+  "xy_radius_m": 0.02,
+  "points_checked": 99,
+  "accepted": 99,
+  "coverage_jaw_width_m": [
+    0.0,
+    0.02,
+    0.06
+  ],
+  "workspace_min_m": [
+    0.31423,
+    -0.029650000000000003,
+    -0.02755
+  ],
+  "workspace_max_m": [
+    0.35423000000000004,
+    0.01035,
+    0.048
+  ],
+  "observed_handoff_and_first_failure_xy_m": [
+    [
+      0.3252270060431782,
+      -0.021701948676099828
+    ],
+    [
+      0.3285152803887893,
+      -0.02756966212396856
+    ]
+  ]
+}

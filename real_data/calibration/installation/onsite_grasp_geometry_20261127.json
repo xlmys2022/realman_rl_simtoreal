@@ -1,0 +1,26 @@
+{
+  "observation": "onsite_grasp_outline_live_20261127.json",
+  "calibration_sha256": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26",
+  "tool_frame": "Grip_plus",
+  "table_z_base_m": -0.04,
+  "measured_open_finger_lowest_clearance_mm": 80,
+  "measured_open_contact_face_height_range_mm": [80, 115],
+  "reference_tcp_z_m": 0.04594937031216173,
+  "pregrasp_tcp_z_m": -0.00605,
+  "pregrasp_predicted_open_finger_clearance_mm": 28,
+  "candidate_grasp_tcp_z_m": -0.02605,
+  "candidate_grasp_predicted_open_finger_clearance_mm": 8,
+  "candidate_grasp_predicted_contact_face_height_range_mm": [8, 43],
+  "approval": {
+    "stage": "pregrasp",
+    "arm_speed_pct": 1,
+    "max_linear_speed_m_s": 0.005,
+    "max_path_error_m": 0.001,
+    "motion_timeout_s": 35,
+    "gripper_open_speed_raw": 100,
+    "gripper_close_speed_raw": 100,
+    "gripper_close_force_raw": 50,
+    "gripper_timeout_s": 20,
+    "close_scope": "cube_supported_gripper_trial_only"
+  }
+}

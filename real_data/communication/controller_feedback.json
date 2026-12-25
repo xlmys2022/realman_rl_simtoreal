@@ -1,0 +1,351 @@
+{
+  "robot_model": "RML63II-6FB",
+  "scene": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/robots/rml63/scene.xml",
+  "comparison_frame": "Base/Arm_Tip 法兰",
+  "joint_limits_deg": [
+    [
+      -178.0,
+      178.0
+    ],
+    [
+      -178.0,
+      178.0
+    ],
+    [
+      -178.0,
+      145.0
+    ],
+    [
+      -178.0,
+      178.0
+    ],
+    [
+      -178.0,
+      178.0
+    ],
+    [
+      -360.0,
+      360.0
+    ]
+  ],
+  "reported_joint_max_speed_deg_s": [
+    180.0,
+    180.0,
+    225.0,
+    225.0,
+    225.0,
+    225.0
+  ],
+  "nominal_sdk": {
+    "sdk_version": "1.1.7",
+    "api_version": "1.1.7",
+    "algorithm_version": "1.6.3-48513146",
+    "model": "RM_MODEL_RM_63_II_E",
+    "model_value": 3,
+    "sensor": "RM_MODEL_RM_ISF_E",
+    "sensor_value": 3,
+    "sensor_mapping_confirmed": false,
+    "dh": {
+      "d": [
+        0.1720000058412552,
+        0.0,
+        0.0,
+        0.4050000011920929,
+        0.0,
+        0.13230000436306
+      ],
+      "a": [
+        0.0,
+        -0.0860000029206276,
+        0.3799999952316284,
+        0.0689999982714653,
+        0.0,
+        0.0
+      ],
+      "alpha": [
+        0.0,
+        -90.0,
+        0.0,
+        90.0,
+        -90.0,
+        -90.0
+      ],
+      "offset": [
+        0.0,
+        -90.0,
+        90.0,
+        0.0,
+        180.0,
+        180.0
+      ]
+    },
+    "dh_units": {
+      "d": "m",
+      "a": "m",
+      "alpha": "deg",
+      "offset": "deg"
+    },
+    "default_frames": {
+      "installation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "work": {
+        "name": "",
+        "pose": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "payload": 0.0,
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "tool": {
+        "name": "",
+        "pose": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "payload": 0.0,
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      }
+    },
+    "configured_frames": {
+      "installation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "work": {
+        "name": "",
+        "pose": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "payload": 0.0,
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "tool": {
+        "name": "",
+        "pose": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "payload": 0.0,
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      }
+    },
+    "handle_id": 0,
+    "package_path": "/home/mr-beaver/Documents/miniconda3/envs/realman_rl/lib/python3.11/site-packages/Robotic_Arm",
+    "file_sha256": {
+      "rm_robot_interface.py": "767786540af5b6d3b6cc497c3e14e28e977378a8d0501b9fea22f586cbf1595f",
+      "rm_ctypes_wrap.py": "5aee934e1b57edfcfa128203696fcf5175e92a9da4424ba761d08c91954cf0b5",
+      "libs/linux_x86/libapi_c.so": "396913cc1a839e948ca58e02525f9098e86026e5b0f62d2561acc3de53105aac"
+    },
+    "ik_traversal_mode": true,
+    "vendor_limits_rad": [
+      [
+        -3.1066860685499065,
+        3.1066860685499065
+      ],
+      [
+        -3.1066860685499065,
+        3.1066860685499065
+      ],
+      [
+        -3.1066860685499065,
+        2.530727415391778
+      ],
+      [
+        -3.1066860685499065,
+        3.1066860685499065
+      ],
+      [
+        -3.1066860685499065,
+        3.1066860685499065
+      ],
+      [
+        -6.283185307179586,
+        6.283185307179586
+      ]
+    ],
+    "model_limits_rad": [
+      [
+        -3.1066860685499065,
+        3.1066860685499065
+      ],
+      [
+        -3.1066860685499065,
+        3.1066860685499065
+      ],
+      [
+        -3.1066860685499065,
+        2.530727415391778
+      ],
+      [
+        -3.1066860685499065,
+        3.1066860685499065
+      ],
+      [
+        -3.1066860685499065,
+        3.1066860685499065
+      ],
+      [
+        -6.283185307179586,
+        6.283185307179586
+      ]
+    ],
+    "effective_limits_rad": [
+      [
+        -3.1066860685499065,
+        3.1066860685499065
+      ],
+      [
+        -3.1066860685499065,
+        3.1066860685499065
+      ],
+      [
+        -3.1066860685499065,
+        2.530727415391778
+      ],
+      [
+        -3.1066860685499065,
+        3.1066860685499065
+      ],
+      [
+        -3.1066860685499065,
+        3.1066860685499065
+      ],
+      [
+        -6.283185307179586,
+        6.283185307179586
+      ]
+    ],
+    "position_tolerance_m": 1e-05,
+    "orientation_tolerance_rad": 0.0001
+  },
+  "tolerance_mm_deg": null,
+  "summary": {
+    "sample_count": 1,
+    "joint_span_deg": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "mujoco_ik_successes": 1,
+    "nominal_sdk_ik_successes": 1,
+    "within_feedback_tolerance": null,
+    "max_mujoco_fk": {
+      "position_error_mm": 0.005116586874778198,
+      "orientation_error_deg": 0.003000000142081159
+    },
+    "max_nominal_sdk_fk": {
+      "position_error_mm": 0.1017675442800344,
+      "orientation_error_deg": 0.003002239997302937
+    },
+    "all_ik_checks_passed": true
+  },
+  "samples": [
+    {
+      "file": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/outputs/validation/rml63ii_6fb/controller_readback.json",
+      "sha256": "f12130c1f203edd95a2fb757ebd688a8351fe7d25fbdb8a6b9b1dbc46dc7eceb",
+      "recording_sdk_version": "1.1.7",
+      "joint_deg": [
+        0.0,
+        0.0,
+        0.0020000000949949026,
+        0.0020000000949949026,
+        -0.0020000000949949026,
+        0.0010000000474974513
+      ],
+      "feedback_pose_m_rad": [
+        -0.016981,
+        0.0,
+        1.089196,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "mujoco_fk": {
+        "position_error_mm": 0.005116586874778198,
+        "orientation_error_deg": 0.003000000142081159
+      },
+      "nominal_sdk_fk": {
+        "position_error_mm": 0.1017675442800344,
+        "orientation_error_deg": 0.003002239997302937
+      },
+      "mujoco_ik": {
+        "success": true,
+        "reason": null,
+        "joint_deg": [
+          0.0,
+          0.0,
+          0.0020000000949949026,
+          0.0020000000949949026,
+          -0.0020000000949949026,
+          0.0010000000474974513
+        ],
+        "max_joint_difference_deg": 0.0,
+        "own_fk_error": {
+          "position_error_mm": 0.005116586874778198,
+          "orientation_error_deg": 0.003000000142081159
+        },
+        "other_fk_error": {
+          "position_error_mm": 0.1017675442800344,
+          "orientation_error_deg": 0.003002239997302937
+        }
+      },
+      "nominal_sdk_ik": {
+        "success": true,
+        "reason": null,
+        "joint_deg": [
+          2.5044780613825424e-06,
+          -0.08838264644145966,
+          0.1740058958530426,
+          0.0,
+          -0.0856369137763977,
+          -1.366037849948043e-05
+        ],
+        "max_joint_difference_deg": 0.1720058957580477,
+        "own_fk_error": {
+          "position_error_mm": 6.51122024557404e-05,
+          "orientation_error_deg": 1.0612583932672843e-05
+        },
+        "other_fk_error": {
+          "position_error_mm": 0.10001844143863778,
+          "orientation_error_deg": 1.7639982449286493e-05
+        }
+      }
+    }
+  ],
+  "live_connection": false,
+  "motion_executed": false,
+  "field_acceptance": "requires_manual_review"
+}

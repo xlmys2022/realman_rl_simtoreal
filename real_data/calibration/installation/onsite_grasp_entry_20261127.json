@@ -1,0 +1,219 @@
+{
+  "identity": {
+    "model": "RML63II-6FB",
+    "arm_model_value": 3,
+    "force_type_value": 3,
+    "arm_dof": 6,
+    "controller_generation": 3
+  },
+  "controller_frames": {
+    "work": {
+      "name": "Base",
+      "pose": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "payload": 0,
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "tool": {
+      "name": "Grip_plus",
+      "pose": [
+        0,
+        0,
+        0.256,
+        0,
+        0,
+        0
+      ],
+      "payload": 0.906,
+      "x": 10,
+      "y": 44,
+      "z": 204
+    }
+  },
+  "joint_deg": [
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0,
+    -0.0010000000474974513,
+    0.0020000000949949026,
+    -0.0010000000474974513
+  ],
+  "controller_pose_m_rad": [
+    -0.016952,
+    0,
+    1.345198,
+    0,
+    0,
+    0
+  ],
+  "T_base_flange": [
+    [
+      0.9999999984769128,
+      0.00001745329332144379,
+      0.000052359880020331717,
+      -0.016979381845590037
+    ],
+    [
+      -0.00001745329336131812,
+      0.9999999998476913,
+      3.046174484159393e-10,
+      -2.9642667314300353e-7
+    ],
+    [
+      -0.00005235988000704027,
+      -1.2184697943102493e-9,
+      0.9999999986292215,
+      1.0891988003572743
+    ],
+    [
+      0,
+      0,
+      0,
+      1
+    ]
+  ],
+  "error_codes": [
+    0
+  ],
+  "timestamp_s": 34178.453672406,
+  "request_interval_s": [
+    34178.451512826,
+    34178.455831986
+  ],
+  "collision_stage": 4,
+  "max_line_speed_m_s": 0.25,
+  "gripper": {
+    "online": false,
+    "enabled": false,
+    "opening_raw": 0,
+    "force_g": 0,
+    "temperature_c": 0,
+    "mode": 0,
+    "error": 0,
+    "timestamp_s": 34179.0045913325
+  },
+  "gripper_observed": {
+    "arm_endpoint_joint_drift_deg": 0.0010000000474974513,
+    "opening_raw": [
+      0,
+      0
+    ],
+    "force_g": [
+      0,
+      0
+    ],
+    "modes": [
+      0
+    ],
+    "samples": [
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 34178.506519561
+      },
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 34178.5640999265
+      },
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 34178.618568039004
+      },
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 34178.67307213
+      },
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 34178.727554592
+      },
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 34178.7830875415
+      },
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 34178.838652510996
+      },
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 34178.893229508
+      },
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 34178.9489330755
+      },
+      {
+        "online": false,
+        "enabled": false,
+        "opening_raw": 0,
+        "force_g": 0,
+        "temperature_c": 0,
+        "mode": 0,
+        "error": 0,
+        "timestamp_s": 34179.0045913325
+      }
+    ]
+  }
+}

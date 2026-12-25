@@ -1,0 +1,65 @@
+{
+  "checkpoint": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/outputs/grasp/ppo/tabletop_cartesian/realman_transfer/pure_transfer_seed19609_initial_rgbd_contact/checkpoints/step_00008192/model.zip",
+  "checkpoint_sha256": "b6040cdc743306329d552164b8263dac1af57b4ceaa9d2cab64dc4fe9a2d205e",
+  "calibration_sha256": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26",
+  "scope": "read_only",
+  "motion_sent": false,
+  "control_period_s": 0.05,
+  "startup": {
+    "file": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/outputs/validation/realman_installation/onsite_grasp_aligned_stable_20261127.npz",
+    "samples": 20,
+    "detections": 20,
+    "entire_batch_spread_m": 0.00034217289827080015,
+    "stable_tail_frames": 5,
+    "stable_tail_spread_m": 0.00026972119596414514,
+    "spread_limit_m": 0.003,
+    "raw_gripper_snapshot": {
+      "online": true,
+      "enabled": true,
+      "opening_raw": 1001,
+      "force_g": 0,
+      "temperature_c": 28,
+      "mode": 1,
+      "error": 0,
+      "timestamp_s": 37107.392267927
+    },
+    "max_tcp_fk_error_m": 1.7612949720396398e-05,
+    "tail_tcp_span_m": 1.1075295683842914e-05,
+    "selected_camera_timestamp_s": 37113.380269309,
+    "selected_cube_center_base_m": [
+      0.3301833848988021,
+      -0.023007102010099922,
+      -0.02798087039922814
+    ],
+    "last_tcp_base_m": [
+      0.3299805179233279,
+      -0.022413317877444567,
+      0.045962725527693815
+    ],
+    "last_tcp_rotation_base": [
+      [
+        0.047769021225766775,
+        -0.9988568783827608,
+        0.0017484617750564188
+      ],
+      [
+        -0.9987604002144667,
+        -0.047739740028223634,
+        0.014091848192333103
+      ],
+      [
+        -0.013992268385447116,
+        -0.002419448177624878,
+        -0.9998991762652599
+      ]
+    ],
+    "last_cube_xy_from_sampling_center_m": 0.013956620933645018,
+    "frame_accepted": true,
+    "camera_geometry": "vision_corrected_to_controller_base"
+  },
+  "requests": [],
+  "missing": [
+    "synchronized_si_proprioception_with_accepted_tcp_jaw_references_and_ik_fraction",
+    "field_measured_gripper_gap_mapping"
+  ]
+}

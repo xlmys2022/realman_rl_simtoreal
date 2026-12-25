@@ -1,0 +1,73 @@
+{
+  "environment": {
+    "vision_width": 640,
+    "vision_height": 480,
+    "vision_timeout": 0.25,
+    "vision_hold_margin": 1.0,
+    "vision_cube_size": 0.02,
+    "object_xy": [
+      0.33423,
+      -0.00965
+    ],
+    "object_radius": 0.02,
+    "lift_height": 0.03,
+    "height_tolerance": 0.002,
+    "hold_seconds": 2.0,
+    "max_steps": 1600,
+    "action_scale": 0.001,
+    "control_period": 0.05,
+    "physics_timestep": 0.001,
+    "joint_step": 0.008726646259971648,
+    "cartesian_smoothing": 0.8,
+    "max_reference_lag": 0.005,
+    "initial_width": 0.06,
+    "jaw_margin": 0.002,
+    "jaw_delta_scale": 0.0015,
+    "workspace_low": [
+      -0.15,
+      -0.3,
+      0.755
+    ],
+    "workspace_high": [
+      0.65,
+      0.3,
+      1.5
+    ],
+    "vision_lift_margin_m": 0.003
+  },
+  "n_envs": 4,
+  "steps": 8192,
+  "seed": 19609,
+  "ppo": {
+    "learning_rate": 5e-07,
+    "n_steps": 1024,
+    "batch_size": 256,
+    "n_epochs": 10,
+    "gamma": 0.999,
+    "gae_lambda": 0.95,
+    "clip_range": 0.2,
+    "ent_coef": 0.001,
+    "target_kl": 0.04
+  },
+  "std": 0.007,
+  "jaw_std": 0.014,
+  "features": {
+    "source_home": [
+      0.005616691094786186,
+      -0.00014515865649906284,
+      1.060227293451642
+    ],
+    "observation_anchor": [
+      0.03423000000000001,
+      -0.00965,
+      0.31000000000000005
+    ],
+    "grasp_offset_z": 0.0005,
+    "approach_clearance": 0.05,
+    "approach_xy_scale": 0.015,
+    "initial_gate_weight": 80.0,
+    "initial_gate_bias": -40.0,
+    "visual_xy_deadband": 0.0015,
+    "visual_z_deadband": 0.001
+  }
+}

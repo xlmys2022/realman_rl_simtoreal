@@ -1,0 +1,119 @@
+[
+  {
+    "command": "survey",
+    "calibration": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/assets/calibration/realman/calibration.20261127.json",
+    "calibration_sha256": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26",
+    "motion_enabled": false
+  },
+  {
+    "controller": {
+      "model": "RML63II-6FB",
+      "arm_model_value": 3,
+      "force_type_value": 3,
+      "arm_dof": 6,
+      "controller_generation": 3
+    },
+    "frames": {
+      "work": {
+        "name": "Base",
+        "pose": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "payload": 0,
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "tool": {
+        "name": "Grip_plus",
+        "pose": [
+          0,
+          0,
+          0.256,
+          0,
+          0,
+          0
+        ],
+        "payload": 0.906,
+        "x": 10,
+        "y": 44,
+        "z": 204
+      }
+    },
+    "collision_stage": 4,
+    "joint_deg": [
+      -2.690000057220459,
+      1.2589999437332153,
+      95.73200225830078,
+      0.8510000109672546,
+      82.90399932861328,
+      -95.50599670410156
+    ],
+    "controller_pose_m_rad": [
+      0.316574,
+      -0.009144,
+      0.045967,
+      3.144,
+      0.014,
+      -1.523
+    ],
+    "gripper": {
+      "online": true,
+      "enabled": true,
+      "opening_raw": 1001,
+      "force_g": 0,
+      "temperature_c": 28,
+      "mode": 1,
+      "error": 0,
+      "timestamp_s": 35995.36878021
+    }
+  },
+  {
+    "status": "survey_complete",
+    "cube_center_m": [
+      0.33480288088321686,
+      -0.008588522206991911,
+      -0.02793891884273244
+    ],
+    "detections": 8,
+    "frames": 8,
+    "spread_m": 0.0009061435351381203,
+    "tcp_m": [
+      0.3165699013408314,
+      -0.009145931962756896,
+      0.04594937031216173
+    ],
+    "tcp_rotation_base": [
+      [
+        0.04732704269009118,
+        -0.9988762736444808,
+        0.0025181303235569433
+      ],
+      [
+        -0.9987741874390151,
+        -0.04728530816893856,
+        0.014636329352115033
+      ],
+      [
+        -0.01450081155471506,
+        -0.00320773775184992,
+        -0.9998897123597033
+      ]
+    ],
+    "vertical_tcp_tilt_deg": 0.8509519623154377,
+    "signed_cube_z_error_m": 0.0020610811572675594,
+    "target_minus_tcp_xy_m": [
+      0.018232979542385452,
+      0.0005574097557649853
+    ],
+    "gripper_edge_error_deg_by_tcp_axis": {
+      "x": 8.873195279361955,
+      "y": 8.87052988364118
+    }
+  }
+]
