@@ -18,6 +18,8 @@ from .control import (
     angle_to_width,
     rotation_matrix,
     rotation_vector,
+    transform,
+    validate_transform,
     width_to_angle,
 )
 from .simulation import (
@@ -31,7 +33,7 @@ from .simulation import (
     load_model,
     require,
 )
-from .vision import UprightCubeDetector, load_calibration
+from .vision import UprightCubeDetector, cube_outline_yaw, load_calibration
 
 CENTER = (0.35, 0.0)
 TABLE = 0.75
@@ -43,6 +45,65 @@ SPACING = 0.065
 TIP_OFFSET = 0.044  # TCP 到插入块底面中心，沿工具 +Z
 START_HEIGHT = 0.050
 DOWN = ((1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0))
+
+
+@dataclass(frozen=True)
+class InsertionGeometry:
+    """仿真使用世界系默认值。真机使用桌面原点为零的 Task 系。"""
+    center: tuple = CENTER
+    table: float = TABLE
+    edge: float = BLOCK[0]
+    peg: tuple = PEG
+    tip_tcp: tuple = (0., 0., TIP_OFFSET)
+
+
+@dataclass(frozen=True)
+class ContactSettings:
+    lateral_n: float = 0.045
+    onset_n: float = 0.15
+    edge_n: float = 0.28
+    trim_n: float = 0.35
+    stuck_n: float = 0.38
+    moment_arm_m: float | None = 0.300
+    period_s: float = 0.05
+    push_step_m: float = 0.00045
+
+
+@dataclass(frozen=True)
+class TaskFrame:
+    """T_base_task 在首次观测结束时冻结，槽口估计更新不会改变外框。"""
+    base_from_task: np.ndarray
+
+    def __post_init__(self):
+        object.__setattr__(self, 'base_from_task', validate_transform(self.base_from_task, 'T_base_task'))
+
+    @property
+    def axes(self):
+        return self.base_from_task[:3, :3]
+
+    @property
+    def origin(self):
+        return self.base_from_task[:3, 3]
+
+    def to_base(self, position, rotation):
+        return self.origin + self.axes @ position, self.axes @ rotation
+
+    def to_task(self, position, rotation):
+        return self.axes.T @ (position - self.origin), self.axes.T @ rotation
+
+    @classmethod
+    def from_sides(cls, centers, yaw, table_z):
+        # 左右由颜色区分。用中心连线消除正方形边向的 π/2 歧义，保留两块相对错位。
+        dx, dy = centers[1, :2] - centers[0, :2]
+        heading = np.arctan2(dy, dx)
+        residual = (yaw - heading + np.pi / 4) % (np.pi / 2) - np.pi / 4
+        if np.hypot(dx, dy) < 1e-6 or np.max(np.abs(residual)) >= np.deg2rad(40):
+            raise ValueError('两侧块方向不明确')
+        angle = heading + residual.mean()
+        origin = np.r_[centers[:, :2].mean(axis=0), table_z]
+        frame = cls(transform(origin, rotation_matrix([0., 0., angle])))
+        rotations = np.stack([rotation_matrix([0., 0., a]) for a in residual - residual.mean()])
+        return frame, (centers - origin) @ frame.axes, rotations
 
 
 @dataclass(frozen=True)
@@ -413,18 +474,18 @@ def matrices(quat):
     return np.stack(entries, axis=-1).reshape(quat.shape[:-1] + (3, 3))
 
 
-def boundary_margin(positions, rotations):
+def boundary_margin(positions, rotations, geometry=InsertionGeometry()):
     # 盒子在各轴的投影半径等于三个半边的绝对投影之和，等价于检查全部八个顶点。
-    radii = np.abs(rotations[..., :2, :]) @ (np.array(BLOCK) / 2)
-    return (AREA_HALF - np.abs(positions[..., :2] - CENTER) - radii).min(axis=(-2, -1))
+    radii = np.abs(rotations[..., :2, :]) @ np.full(3, geometry.edge / 2)
+    return (AREA_HALF - np.abs(positions[..., :2] - geometry.center) - radii).min(axis=(-2, -1))
 
 
-def slot(centers, rotations):
+def slot(centers, rotations, edge=BLOCK[0]):
     """沿两侧内表面法向的角平分线估计通道。仅依赖可替换的物块位姿。"""
     yaw = np.arctan2(rotations[:, 1, 0], rotations[:, 0, 0])
     angle = yaw.mean()
     axis = np.array([np.cos(angle), np.sin(angle), 0.0])
-    half = np.abs(axis @ rotations) @ (np.array(BLOCK) / 2)
+    half = np.abs(axis @ rotations) @ np.full(3, edge / 2)
     gap = (centers[1] - centers[0]) @ axis - half.sum()
     center = centers.mean(axis=0) + axis * ((half[0] - half[1]) * 0.5)
     return center, axis, gap, yaw
@@ -509,7 +570,7 @@ def sample_conditions(rng, difficulty):
 SIDE_HSV = (((98, 100, 35), (121, 255, 255)), ((71, 100, 35), (94, 255, 255)))
 
 
-def locate_sides(frame, edge, top_z, ranges=SIDE_HSV):
+def locate_sides(frame, edge, top_z, ranges=SIDE_HSV, *, outline=False):
     """返回基座系中心、绕 Z 角和置信度。缺测的侧块单独返回 None。"""
     result = []
     for low, high in ranges:
@@ -520,11 +581,28 @@ def locate_sides(frame, edge, top_z, ranges=SIDE_HSV):
             result.append(None)
             continue
         yaw = (found.yaw_rad + np.pi / 4) % (np.pi / 2) - np.pi / 4
+        if outline:
+            # 斜视时侧面也会落在 HSV 轮廓内，此时保留 RGB-D 顶面方向。
+            angle = cube_outline_yaw(frame, detector.mask, found.position_m[2] + edge / 2, edge)
+            if angle is not None and abs((angle - yaw + np.pi / 4) % (np.pi / 2) - np.pi / 4) < np.deg2rad(3):
+                yaw = angle
         result.append((found.position_m, yaw, found.confidence))
     return result
 
 
 class SlotEstimate:
+    @classmethod
+    def stationary(cls, centers, rotations, edge, confidence, stamp):
+        estimate = cls.__new__(cls)
+        estimate.centers, estimate.rotations = centers.copy(), rotations.copy()
+        estimate.initial = centers.copy()
+        estimate.initial_gap = slot(centers, rotations, edge)[2]
+        estimate.visible = np.zeros(2, bool)
+        estimate.last_seen = np.full(2, stamp)
+        estimate.confidence = np.array(confidence, dtype=float)
+        estimate.captures = 1
+        return estimate
+
     def __init__(self, frame, base, measure):
         self.centers = np.empty((2, 3))
         self.rotations = np.empty((2, 3, 3))
@@ -561,15 +639,15 @@ class SlotEstimate:
     def propagate(self, before, current, guide):
         """受侧向载荷且贴近入口时，用实际运动与接触边的交集估计推拨行程。"""
         self.visible[:] = False
-        if not guide.push or guide.retract or current.tip[2] > 0.0415:
+        if not guide.push or guide.retract or current.guide_height > 0.0415:
             return
         sign = guide.direction
         i = int(sign > 0)
         dx = sign * ((current.tip - before.tip) @ before.axis)
-        if dx <= 0 or abs(current.wrench[0]) < 0.045:
+        if dx <= 0 or abs(current.wrench[0]) < guide.settings.lateral_n:
             return
         # 倾斜底边到达侧壁后才累计，避免将接触前的空行程计为推拨。
-        travel = sign * ((current.tip - before.center) @ before.axis) + 0.010 - before.gap / 2
+        travel = sign * ((current.tip - before.center) @ before.axis) + current.geometry.peg[0] / 2 - before.gap / 2
         motion = np.clip(travel, 0.0, dx)
         self.centers[i] += sign * before.axis * motion
         self.confidence[i] *= np.exp(-motion / 0.006)
@@ -578,7 +656,22 @@ class SlotEstimate:
 class ContactGuide:
     """仅使用本体、腕力与估计的物块几何。每个控制周期更新一次。"""
 
-    def __init__(self, projected, margins, yaw_relief):
+    @staticmethod
+    def margins(s):
+        radii = np.abs(s.rotations[:, :2]) @ np.full(3, s.geometry.edge / 2)
+        return (AREA_HALF - np.abs(s.centers[:, :2] - s.geometry.center) - radii).min(axis=1)
+
+    @classmethod
+    def start(cls, s, settings=ContactSettings()):
+        radii = np.abs(s.rotations[:, :2]) @ np.full(3, s.geometry.edge / 2)
+        travel = max(0.0, 0.0215 - s.guide_gap)
+        end = s.centers[:, :2] - s.geometry.center + np.outer([-travel, travel], s.axis[:2])
+        aligned_radius = s.geometry.edge / 2 * np.abs(s.axis).sum()
+        projected = AREA_HALF - np.abs(end) - np.maximum(radii, aligned_radius)
+        return cls(projected, cls.margins(s), radii[:, 1] - aligned_radius, settings)
+
+    def __init__(self, projected, margins, yaw_relief, settings=ContactSettings()):
+        self.settings = settings
         # 优先拨向剩余空间大的侧块，兼顾旋转时短边越界的风险。
         score = projected.min(axis=1) + 0.15 * projected[:, 0] + 0.5 * margins
         self.direction = 1 if score[1] >= score[0] else -1
@@ -607,66 +700,76 @@ class ContactGuide:
         self.last_height = None
 
     def update(self, s, margins):
-        h = s.tip[2]
+        c = self.settings
+        ticks = c.period_s / 0.05
+        # 推拨判据按可执行的横向步长折算，低速时需先走完进入侧壁前的空行程。
+        travel_ticks = c.push_step_m / 0.00045
+        h = s.guide_height
         # 推拨位移只是估计。回正后以低速试插的轴向载荷与实际下降量复核。
         blocked = (
             self.opened
             and 0.038 < h < 0.0415
-            and s.wrench[2] > 0.28
+            and s.wrench[2] > c.edge_n
             and self.last_height is not None
-            and self.last_height - h < 0.0001
+            and self.last_height - h < 0.0001 * ticks
         )
         self.last_height = h
-        self.blocked_steps = self.blocked_steps + 1 if blocked else max(0, self.blocked_steps - 1)
+        self.blocked_steps = self.blocked_steps + ticks if blocked else max(0, self.blocked_steps - ticks)
         i = int(self.direction > 0)
         closing = self.last_margin[i] - margins[i]
         self.last_margin = margins
-        risk = self.push and margins[i] < 0.0011 and closing > 0.00008
+        risk = self.push and margins[i] < 0.0011 and closing > 0.00008 * travel_ticks
         # 较大的横向阻力却没有相应的开口增长，继续硬推易引起指间滑移。
         if self.last_gap is None:
             self.initial_gap = self.last_gap = s.gap
-        stuck = s.gap - self.initial_gap > 0.0005 and abs(s.wrench[0]) > 0.38 and s.gap - self.last_gap < 0.00012
+        stuck = (s.gap - self.initial_gap > 0.0005 and abs(s.wrench[0]) > c.stuck_n
+                 and s.gap - self.last_gap < 0.00012 * travel_ticks)
         self.last_gap = s.gap
         # 长距离推拨后航向和滑移误差会累积，达到试插宽度即先回正试探。
-        long_push = self.push and s.gap - self.initial_gap > 0.008 and s.gap >= 0.0206
-        self.opened |= long_push or s.gap >= 0.0215 or h < 0.037 or ((risk or self.stalled >= 8) and s.gap >= 0.02045)
+        long_push = self.push and s.gap - self.initial_gap > 0.008 and s.guide_gap >= 0.0206
+        self.opened |= long_push or s.guide_gap >= 0.0215 or h < 0.037 or (
+            (risk or self.stalled >= 8) and s.guide_gap >= 0.02045)
         # 未知夹持高度可能让低边已触顶而名义高度始终略高于进入阈值。
         # 同一入口高度带内反复承载后转入限速横拨，抬离时清空计数。
         if not (self.push or self.opened or self.retract) and 0.04045 <= h < 0.0412:
-            self.edge_loads += int(s.wrench[2] > 0.28)
+            self.edge_loads += ticks * int(s.wrench[2] > c.edge_n)
         else:
             self.edge_loads = 0
         self.push = not self.opened and (h < 0.04045 or self.edge_loads >= 3 or self.push and h < 0.0412)
         if s.gap > self.best_gap + 0.0002:
             self.best_gap = s.gap
             self.stalled = 0
-        self.stalled = self.stalled + 1 if self.push else 0
-        # 按每步最多拨动 0.45 mm 外推。临近开口目标时避免换到余量更小的一侧。
-        predicted_loss = closing * max(0.0, 0.0215 - s.gap) / 0.00045
+        self.stalled = self.stalled + travel_ticks if self.push else 0
+        # 按每步最大拨动量外推。临近开口目标时避免换到余量更小的一侧。
+        predicted_loss = closing * max(0.0, 0.0215 - s.guide_gap) / c.push_step_m
         switch = risk and (predicted_loss > margins[i] or margins[1 - i] > margins[i])
         if self.push and (self.stalled >= 14 or switch or stuck) and not self.retry:
-            # 接近边界或拨动 0.7 s 仍无开口增量，先卸载、抬离，再从另一侧重新引导。
+            # 接近边界或持续拨动仍无开口增量，先卸载、抬离，再从另一侧重新引导。
             self.retry = self.retract = True
         if self.retract:
             if h < 0.0422:
                 return np.array([0.0, 0.0, 0.001, 0.0, 0.0, 0.0])
             self.direction *= -1
             self.retract = False
-        # 腕部到名义底面约 300 mm。减去横向力的力矩后，正值表示左边触顶。
-        moment = s.wrench[4] - 0.300 * s.wrench[0]
-        self.moment = 0.5 * self.moment + 0.5 * moment
-        if self.opened and 0.038 < h < 0.041 and s.wrench[2] > 0.35:
-            self.trim = np.clip(self.trim + np.clip(0.035 * self.moment, -0.00032, 0.00032), -0.0018, 0.0018)
+        # 仿真测点是腕部。真机在测点已知时预先变换到底面中心，未知时禁用力矩微调。
+        if c.moment_arm_m is not None:
+            moment = s.wrench[4] - c.moment_arm_m * s.wrench[0]
+            retain = 0.5**ticks
+            self.moment = retain * self.moment + (1 - retain) * moment
+            if self.opened and 0.038 < h < 0.041 and s.wrench[2] > c.trim_n:
+                change = np.clip(0.035 * self.moment, -0.00032, 0.00032)
+                self.trim = np.clip(self.trim + ticks * change, -0.0018, 0.0018)
         if self.blocked_steps >= 6:
             # 估计已打开但仍顶住时，先卸载，再按当前力矩修正后的中心试插。
             self.blocked_steps = 0
             return np.array([0.0, 0.0, 0.0008, 0.0, 0.0, 0.0])
-        return guidance(s.tip, s.rotation, s.center, s.axis, s.gap, s.wrench[2], s.reference - s.tcp, self)
+        return guidance(s.tip, s.rotation, s.center, s.axis, s.guide_gap, s.wrench[2], s.reference - s.tcp,
+                        self, height_shift=s.geometry.edge - BLOCK[2])
 
 
-def guidance(tip, rotation, center, axis, gap, load, lag, contact=None):
+def guidance(tip, rotation, center, axis, gap, load, lag, contact=None, *, height_shift=0.0):
     """开口不足时用一条底边引导入槽，避免水平压住两个顶面。"""
-    h = tip[2]
+    h = tip[2] - height_shift
     desired = np.array([axis, [-axis[1], axis[0], 0.0], [0.0, 0.0, 1.0]]).T
     error = center[:2] - tip[:2]
     narrow = gap < 0.0206 and h > 0.037
@@ -684,9 +787,9 @@ def guidance(tip, rotation, center, axis, gap, load, lag, contact=None):
             shift += 0.001
         error += sign * (shift if entered else -shift) * axis[:2]
     turn = rotation_vector(desired, rotation)
-    blocked = np.clip((load - 0.15) / 0.45, 0.0, 1.0)
+    blocked = np.clip((load - (contact.settings.onset_n if contact else 0.15)) / 0.45, 0.0, 1.0)
     # 参考滞后包含伺服尚未走完的距离。接近入口时提前刹车，受阻时卸载。
-    goal = 0.03995 if entered and np.linalg.norm(turn) > 0.02 and h > 0.038 else 0.001
+    goal = 0.03995 if entered and np.linalg.norm(turn) > 0.02 and h > 0.038 else 0.001 - height_shift
     if narrow:
         goal = 0.04
     if h > 0.04025 and not (contact and entered) and (np.linalg.norm(error) > 0.0004 or np.linalg.norm(turn) > 0.012):
@@ -754,14 +857,7 @@ class ContactHistory:
     """每个控制周期仅更新一次。所有数据截至本次决策前。"""
 
     def __init__(self, s, steps, *, wrist=False):
-        radii = np.abs(s.rotations[:, :2]) @ (np.asarray(BLOCK) / 2)
-        # 按预计推开距离及向通道转正时的外包络，保守估算两侧可用行程。
-        travel = max(0.0, 0.0215 - s.gap)
-        end = s.centers[:, :2] - CENTER + np.outer([-travel, travel], s.axis[:2])
-        aligned_radius = BLOCK[0] / 2 * np.abs(s.axis).sum()
-        envelope = np.maximum(radii, aligned_radius)
-        projected = AREA_HALF - np.abs(end) - envelope
-        self.guide = ContactGuide(projected, self.margins(s), radii[:, 1] - aligned_radius)
+        self.guide = ContactGuide.start(s)
         self.frames = deque([np.zeros(FRAME_SIZE)] * (steps - 1), maxlen=steps)
         self.last = s
         self.wrist = wrist
@@ -769,10 +865,7 @@ class ContactHistory:
         self.reobserved = False
         self.view_wait = 0
 
-    @staticmethod
-    def margins(s):
-        radii = np.abs(s.rotations[:, :2]) @ (np.asarray(BLOCK) / 2)
-        return (AREA_HALF - np.abs(s.centers[:, :2] - CENTER) - radii).min(axis=1)
+    margins = staticmethod(ContactGuide.margins)
 
     def _reobserve(self, s, estimate, now):
         """仅腕部模式允许一次主动复拍。每一段运动均经原伺服并消耗回合时间。"""
@@ -846,13 +939,17 @@ class Sensors:
     wrench: np.ndarray
     centers: np.ndarray
     rotations: np.ndarray
+    geometry: InsertionGeometry = InsertionGeometry()
 
     def __post_init__(self):
         # 从本体与预夹持几何估计插入端，不读取仿真夹持滑移真值。
         self.rotation = self.tool @ DOWN
-        self.offset = self.tool[:, 2] * TIP_OFFSET
-        self.tip = self.tcp + self.offset - [0.0, 0.0, TABLE]
-        self.center, self.axis, self.gap, self.yaw = slot(self.centers, self.rotations)
+        self.offset = self.tool @ self.geometry.tip_tcp
+        self.tip = self.tcp + self.offset - [0., 0., self.geometry.table]
+        self.center, self.axis, self.gap, self.yaw = slot(self.centers, self.rotations, self.geometry.edge)
+        # 入口控制律沿用 40 mm 高、20 mm 宽的基准，实际深度和间隙始终保留实测值。
+        self.guide_height = self.tip[2] - (self.geometry.edge - BLOCK[2])
+        self.guide_gap = self.gap - (self.geometry.peg[0] - PEG[0])
 
     @cached_property
     def base(self):

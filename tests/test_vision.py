@@ -45,6 +45,46 @@ def synthetic_cube(center=(0.04, 0, 0.05), timestamp=0.0, occlude=False, tilt_ra
 
 
 class RgbdPerceptionTests(unittest.TestCase):
+    def test_insertion_pair_and_fixed_virtual_frame(self):
+        from realman_rl_simtoreal.control import rotation_matrix, transform
+        from realman_rl_simtoreal.hardware.safety import MotionSafetyError
+        from realman_rl_simtoreal.insertion import DOWN, boundary_margin, locate_sides
+        from realman_rl_simtoreal.preflight import InsertionSite, fuse_sides
+
+        site = InsertionSite()
+        rgb = np.zeros((480, 640, 3), np.uint8)
+        rgb[200:281, 215:296] = [30, 127, 202]
+        rgb[200:281, 345:426] = [30, 175, 145]
+        intrinsics = np.array([[600., 0., 320.], [0., 600., 240.], [0., 0., 1.]])
+        for angle in (0., 45., -45., 90., 179., -135.):
+            axes = rotation_matrix([0., 0., np.deg2rad(angle)])
+            origin = np.array([.34 + angle * .0001, -.23, site.table])
+            pose = transform(origin + [0., 0., .34], axes @ DOWN)
+            image = RgbdFrame(rgb, np.full((480, 640), .3), intrinsics, pose, 1.)
+            pair = locate_sides(image, .04, site.table + .04, site.vision['side_hsv'], outline=True)
+            self.assertTrue(all(x is not None for x in pair))
+            bad = [(p + .02, yaw, score) for p, yaw, score in pair]
+            frame, estimate, start, vision = fuse_sides(site, [pair] * 8 + [bad])
+            self.assertEqual(vision['valid_frames'], 8)
+            np.testing.assert_allclose(frame.origin, origin, atol=1e-6)
+            np.testing.assert_allclose(frame.axes, axes, atol=1e-6)
+            self.assertAlmostEqual(vision['gap_m'], .025, places=6)
+            p, tool = frame.to_base(start, np.array(DOWN))
+            np.testing.assert_allclose(p + tool @ site.geometry.tip_tcp, origin + [0., 0., .05], atol=1e-6)
+            local, rot = frame.to_task(p, tool)
+            np.testing.assert_allclose(local, start, atol=1e-12)
+            np.testing.assert_allclose(rot, DOWN, atol=1e-12)
+            corners = np.array(vision['corners_base_m'])
+            np.testing.assert_allclose((corners - origin) @ axes,
+                                       [[-.06,-.025,0], [.06,-.025,0], [.06,.025,0], [-.06,.025,0]], atol=1e-6)
+            estimate.centers[1, 0] += .008
+            self.assertLess(boundary_margin(estimate.centers, estimate.rotations, site.geometry), 0)
+            np.testing.assert_allclose(frame.origin, origin, atol=1e-6)
+        with self.assertRaises(MotionSafetyError):
+            fuse_sides(site, [pair] * 7)
+        rgb[:] = 0
+        self.assertEqual(locate_sides(image, .04, 0., site.vision['side_hsv'], outline=True), [None, None])
+
     def test_hsv_mask_has_white_orange_target_and_black_background(self):
         rgb = np.array([[[230, 89, 25], [122, 82, 46], [255, 255, 255], [25, 89, 230]]], dtype=np.uint8)
         mask = orange_mask(rgb)

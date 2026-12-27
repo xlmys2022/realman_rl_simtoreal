@@ -3,10 +3,12 @@
 from collections import deque
 from dataclasses import dataclass
 
+import mujoco
 import numpy as np
 
 from . import HardwareError, HardwareTimeout
-from ..control import LINK_X, LINK_Z, MAX_WIDTH, SIGNS, validate_transform, width_to_angle
+from .. import INSERTION_SCENE
+from ..control import ToolKinematics, rotation_vector, LINK_X, LINK_Z, MAX_WIDTH, SIGNS, validate_transform, width_to_angle
 from ..simulation import TabletopModel, initialize
 
 
@@ -207,3 +209,109 @@ class WorkcellCollision(TabletopModel):
                 if not safe:
                     return reason
         return None
+
+
+class InsertionGuard:
+    """只用静态运动学和碰撞体。将场景移到 Base，所有工件按实测位姿重建。"""
+
+    def __init__(self, site, snapshot, width, *, frame=None, estimate=None):
+        from ..insertion import InsertionContacts
+
+        self.site, self.snapshot, self.width = site, snapshot, width
+        self.frame, self.estimate = frame, estimate
+        spec = mujoco.MjSpec.from_file(str(INSERTION_SCENE))
+        spec.body('base_link').pos[:] = 0
+        spec.body('support').pos[:] = [0, 0, site.table - 0.025]
+        spec.geom('support_top').size[:2] = [2., 2.]
+        spec.geom('floor').pos[2] = -2.
+        for i in range(4):
+            spec.delete(spec.geom(f'table_leg_{i}'))
+        for name in ('left_box', 'right_box'):
+            spec.geom(name).size[:] = site.geometry.edge / 2
+        spec.geom('target_box').size[:] = np.asarray(site.geometry.peg) / 2
+        camera = site.calibration.camera_to_flange()
+        quat = np.empty(4)
+        mujoco.mju_mat2Quat(quat, camera[:3, :3].flatten())
+        spec.body('link_6').add_geom(name='camera_envelope', type=mujoco.mjtGeom.mjGEOM_BOX,
+                                     size=site.camera_half, pos=camera[:3, 3], quat=quat, mass=0)
+        self.model = spec.compile()
+        self.kin = ToolKinematics(self.model, 'grasp_site')
+        self.contacts = InsertionContacts(self.model)
+        self.data = initialize(self.model)
+        self.update(width)
+
+    def update(self, width):
+        self.width = width
+        for name, sign in SIGNS.items():
+            self.data.joint(name).qpos[:] = sign * width_to_angle(width)
+        for index, name in enumerate(('left_free', 'right_free')):
+            pose = self.data.joint(name).qpos
+            if self.estimate is None:  # 测力工具必须在无障碍的自由空间工作
+                pose[:3] = [5 + index, 5, 5]
+            else:
+                p, r = self.frame.to_base(self.estimate.centers[index], self.estimate.rotations[index])
+                pose[:3] = p
+                mujoco.mju_mat2Quat(pose[3:], r.flatten())
+
+    def check(self, q, *, contact=False):
+        snap, g = self.snapshot, self.site.geometry
+        if np.any(np.rad2deg(q) <= snap.joint_low) or np.any(np.rad2deg(q) >= snap.joint_high):
+            raise MotionSafetyError('插入关节限位')
+        tcp, tool = self.kin.fk(q)
+        self.site.motion.require_in_workspace(tcp, '插入预测 TCP')
+        tip = tcp + tool @ g.tip_tcp
+        rotation = tool @ np.diag([1., -1., -1.])
+        lowest = tip[2] + min(0., rotation[2, 2] * g.peg[2]) - abs(rotation[2, :2]) @ (np.array(g.peg[:2]) / 2)
+        if lowest < self.site.table + 0.00025:
+            raise MotionSafetyError('持物最低点触发桌面保护')
+        if contact:
+            if rotation[2, 2] < np.cos(np.deg2rad(self.site.servo['max_tilt_deg'])):
+                raise MotionSafetyError('插入倾角超限')
+            local, _ = self.frame.to_task(tip, rotation)
+            if local[2] > g.edge + self.site.clearance + 0.003:
+                raise MotionSafetyError('插入卸载超过入口上限')
+            if np.any(abs(local[:2]) > [self.site.servo['max_push_m'] + g.peg[0] / 2, g.peg[1] / 4]):
+                raise MotionSafetyError('插入端偏离通道')
+        self.data.qpos[:6] = q
+        pose = self.data.joint('target_free').qpos
+        pose[:3] = tip + rotation[:, 2] * g.peg[2] / 2
+        mujoco.mju_mat2Quat(pose[3:], rotation.flatten())
+        mujoco.mj_fwdPosition(self.model, self.data)
+        for pair, kind in zip(self.data.contact.geom, self.contacts.types(self.data)):
+            if kind == 0 or (kind == 4 and not contact):
+                names = [self.model.geom(i).name for i in pair]
+                raise MotionSafetyError(f'工位碰撞预测 · {names}')
+        return tcp, tool
+
+    def solve(self, start_q, target, *, contact=False, online=False):
+        point, rotation = target
+        self.site.motion.require_in_workspace(point, '候选目标')
+        result = self.kin.solve_ik(point, start_q, rotation, position_tolerance=2e-6, damping=0.002,
+                                   seed_weight=1e-6, max_iterations=24)
+        if not result.success:
+            raise MotionSafetyError(f'持物路径逆解失败 · {result.reason}')
+        step = np.max(abs(result.q - start_q))
+        if step > np.deg2rad(5):
+            raise MotionSafetyError('逆解关节不连续')
+        jp, jr = self.kin.jacobian(result.q)
+        if np.linalg.cond(np.vstack([jp, 0.2 * jr])) > 1000:
+            raise MotionSafetyError('持物路径接近关节奇异位形')
+        if online:
+            self.check((start_q + result.q) / 2, contact=contact)
+        self.check(result.q, contact=contact)
+        return result.q
+
+    def preview(self, targets, *, contact=False, start=None):
+        """按笛卡尔线段采样完整过渡路径。返回末端关节解供试插分支继续预检。"""
+        from ..control import rotation_matrix
+
+        q = np.deg2rad(self.snapshot.state.joint_deg) if start is None else start
+        p, r = self.check(q, contact=contact)
+        for goal, tool in targets:
+            turn = rotation_vector(tool, r)
+            count = int(np.ceil(max(np.linalg.norm(goal - p) / 0.002, np.linalg.norm(turn) / 0.015)))
+            for fraction in np.linspace(0., 1., max(1, count) + 1)[1:]:
+                target = p + fraction * (goal - p), rotation_matrix(fraction * turn) @ r
+                q = self.solve(q, target, contact=contact)
+            p, r = goal, tool
+        return q

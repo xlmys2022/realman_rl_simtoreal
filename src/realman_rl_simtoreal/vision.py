@@ -545,6 +545,16 @@ class RealCubeLocalizer:
             raise HardwareError("腕部采样期间关节变化超过 0.05°，请待机械臂静止后复测")
         return sample, before, (before.timestamp_s, after.timestamp_s)
 
+    def wrist_frame(self, camera, arm):
+        """复用静止曝光与本体配对，允许双侧块检测独立使用同一张对齐帧。"""
+        if camera.info.get('serial') != self.calibration.camera_serial:
+            raise HardwareError('腕部相机与手眼标定序列号不匹配')
+        sample, state, _ = self._capture_wrist(camera, arm)
+        frame = sample.to_frame(self.calibration.camera_to_base(state.T_base_flange))
+        if monotonic() - frame.timestamp > self.tracker.timeout:
+            raise HardwareError('腕部采样帧过期')
+        return frame, state
+
     def capture(self, camera, arm=None):
         try:
             serial = self.calibration.camera_serial

@@ -1,4 +1,4 @@
-"""真机 Reach 到 Lift 的交接、策略请求、人工确认与运行记录。"""
+"""真机 Reach 到 Lift 的交接、持物插入、人工确认与运行记录。"""
 
 import json
 import sys
@@ -13,22 +13,27 @@ import mujoco
 import numpy as np
 
 from . import DEFAULT_SCENE, MODELS, REALMAN_TABLETOP, REAL_DATA, file_sha256
-from .control import CartesianFeedback, Kinematics, OBSERVATION_POSE, limit_tcp_request, project_tcp_reference
+from .control import (
+    CartesianFeedback, Kinematics, OBSERVATION_POSE, limit_tcp_request, project_tcp_reference,
+    rotation_matrix, transform_wrench,
+)
 from .hardware import HardwareTimeout
-from .hardware.arm import RealManArm, require_grip_plus
+from .hardware.arm import RealManArm, add_arm_arguments, require_grip_plus
 from .hardware.camera import RealSenseCamera
 from .hardware.gripper import RealManGripper, load_gripper_calibration
-from .hardware.safety import MotionLimits, MotionSafetyError, WorkcellCollision
+from .hardware.safety import InsertionGuard, MotionLimits, MotionSafetyError, WorkcellCollision
 from .hardware.servo import (
+    PoseStream, ToolForce, force_settings,
     HANDOFF_TOLERANCE_M,
     PlanarWorkspace,
     RealManCartesianServo,
     guard_cartesian_feedback,
     latency_distribution,
 )
+from .insertion import ContactGuide, DOWN, Sensors, boundary_margin, combine
 from .lift import JAW_WIDTH_SCALE_M, LiftConfig, VisualPolicyObserver, decode_cartesian_action, make_visual_tracker
-from .policy import VisualReachGraspNetworks, deterministic_action, load_model
 from .preflight import (
+    INSERTION_PROFILE, InsertionSite, observe_insertion,
     START_GAP_TOLERANCE_M,
     assess_policy_target,
     assess_policy_waypoints,
@@ -74,8 +79,8 @@ class RunLog:
         # 实时循环只保留内存记录，止停后统一落盘。
         self._events.append(dict(event=event, stage=self.summary['stage'], monotonic_s=monotonic(), **values))
 
-    def finish(self, status, **values):
-        trace = self.directory / 'trace.jsonl'
+    def finish(self, status, *, trace_name="trace.jsonl", **values):
+        trace = self.directory / trace_name
         with trace.open('w', encoding='utf-8') as stream:
             for row in self._events:
                 stream.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + '\n')
@@ -89,6 +94,11 @@ class RunLog:
             delays[f'{key}_ack_latency'] = latency_distribution(
                 [row['latency_s'] for row in self._events if row['event'] == f'{key}_ack']
             )
+        if counts['pose_command']:
+            for name, key in [('cycle_s', 'dt_s'), ('force_skew_s', 'skew_s'), ('send_interval_s', 'interval_s')]:
+                delays[name] = latency_distribution([r[key] for r in self._events if r.get(key) is not None])
+            for key in ('lag_m', 'angular_lag_deg'):
+                delays['max_' + key] = max(r[key] for r in self._events if key in r)
         self.summary.update(
             status=status,
             finished_at_utc=datetime.now(timezone.utc).isoformat(),
@@ -108,6 +118,7 @@ class RealPPOReach:
     """用现有 Reach 观测变换生成三轴请求，夹爪保持观察位开口。"""
 
     def __init__(self, checkpoint, observation_tcp_base_m, cartesian_config):
+        from .policy import load_model
         self.checkpoint = Path(checkpoint).resolve()
         self.model, saved = load_model(self.checkpoint, 'reach')
         self.checkpoint_sha256 = file_sha256(self.checkpoint)
@@ -141,6 +152,7 @@ class RealPPOReach:
         observation = encode_reach(actual, reference, target, self._source_offset)
         # 沿用 SB3 ActorCriticPolicy 的 predict 语义，一次前向同时取得原值与裁剪值。
         self.model.policy.set_training_mode(False)
+        from .policy import deterministic_action
         raw = deterministic_action(self.model, observation)
         space = self.model.action_space
         action = np.clip(raw, space.low, space.high)
@@ -254,6 +266,7 @@ class RealPPOShadow:
     """用同源编解码跑一个回合。参考和 IK 反馈由调用端实际提供。"""
 
     def __init__(self, checkpoint, *, cycle_tolerance_s, max_skipped_cycles=0, control_period_s=None):
+        from .policy import VisualReachGraspNetworks, load_model
         self.checkpoint = Path(checkpoint).resolve()
         self.model, saved = load_model(self.checkpoint, 'lift')
         self.config = LiftConfig(**saved['environment'])
@@ -388,6 +401,7 @@ class RealPPOShadow:
             if cycle >= self.config.max_steps:
                 self._ended = True
                 return dict(result, status='time_limit')
+            from .policy import deterministic_action
             raw = deterministic_action(self.model, observation)
             if not np.isfinite(raw).all():
                 raise ValueError('PPO 动作包含非有限值')
@@ -722,7 +736,7 @@ def print_json(data):
 
 
 def confirm_motion(action, details):
-    """每个 SDK 动作单独显示参数，经现场交互终端输入同名阶段才可发出。"""
+    """显示待执行的动作或连续轨迹参数，现场终端输入同名阶段后执行。"""
     if not sys.stdin.isatty():
         return False
     print_json({"request_confirmation": action, **details})
@@ -922,3 +936,191 @@ def run_ppo(args, calibration, data, log, *, profile):
         return 2
     log.finish(report["status"], result=report)
     return 0 if not report["start_rejections"] else 2
+
+
+def insertion_command(parser, argv, run, *, test=False):
+    """测力与插入都默认只读，各自一次交互确认，禁止经过抓取或策略入口。"""
+    parser.add_argument('--profile', type=Path, default=INSERTION_PROFILE)
+    parser.add_argument('--run-dir', type=Path, default=REAL_DATA / ('force' if test else 'runs'))
+    add_arm_arguments(parser, required=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--validate-site', action='store_true', help='仅离线检查配置')
+    mode.add_argument('--execute', action='store_true', help='启用现场交互确认后的持物运动')
+    args = parser.parse_args(argv)
+    if not args.validate_site and not args.ip:
+        parser.error('只读或执行均需 --ip')
+    if args.execute and not sys.stdin.isatty():
+        parser.error('--execute 必须由现场交互终端启动')
+    log = None
+    trace = 'samples.jsonl' if test else 'trace.jsonl'
+    try:
+        site = InsertionSite(args.profile)
+        missing = site.missing(test=test)
+        report = None
+        if not test and args.force_report:
+            report = read_site(args.force_report)
+            if not site.missing(test=True):
+                force_settings(site, report)
+                ToolForce(site, report)
+        if not test and report is None:
+            missing.append('--force-report')
+        print_json(dict(period_ms=site.servo['period_ms'], missing_for_motion=missing))
+        if args.validate_site:
+            return 0
+        if args.execute and missing:
+            raise ValueError(f'执行前需补齐 {missing}')
+        log = RunLog(args.run_dir)
+        print_json(dict(summary=str(log.summary_path)))
+        log.stage('configuration', profile=str(args.profile), execute=args.execute,
+                  force_report=str(getattr(args, 'force_report', None)), parameters=read_site(args.profile))
+        with RealManArm(args.ip, port=args.port, timeout_ms=args.arm_timeout_ms, pose_stream=True,
+                        limits=site.motion, enable_motion=args.execute, confirm=confirm_motion) as arm:
+            frames = require_grip_plus(arm)
+            software = arm.read_software()
+            snapshot = arm.motion_snapshot()
+            jaw = RealManGripper(arm).read_state()
+            status = dict(identity=arm.identity, software=software, frames=frames, jaw=asdict(jaw),
+                          tcp_base_m=snapshot.tcp.tolist(), tool_base=snapshot.rotation.tolist(),
+                          collision_stage=snapshot.collision_stage)
+            log.stage('observation', **status)
+            print_json(status)
+            result = run(site, arm, snapshot, jaw, log, args, report)
+        log.finish(trace_name=trace, **result)
+        print_json(result)
+        return 0 if result['status'] not in ('force_test_failed', 'operator_rejected') else 1
+    except (Exception, KeyboardInterrupt) as exc:
+        if log is not None:
+            log.finish('failed', trace_name=trace, error=str(exc), error_type=type(exc).__name__)
+        print(f'本次运行中止 · {type(exc).__name__} · {exc}', file=sys.stderr)
+        return 130 if isinstance(exc, KeyboardInterrupt) else 1
+
+
+def insertion_path(site, guard, start):
+    """仅在足够净空处旋转与平移，再垂直下降；预检位姿与执行共用。"""
+    snap, frame, g = guard.snapshot, guard.frame, site.geometry
+    final, down = frame.to_base(start, np.array(DOWN))
+    height = max(snap.tcp[2], final[2] + 0.005)
+    raised = np.r_[snap.tcp[:2], height]
+    targets = [(raised, snap.rotation), (raised, down), (np.r_[final[:2], height], down), (final, down)]
+    q = guard.preview(targets)
+    tip = start + np.array(DOWN) @ g.tip_tcp
+    bottom = tip.copy()
+    bottom[2] = 0.001
+    guard.preview([frame.to_base(bottom - np.array(DOWN) @ g.tip_tcp, np.array(DOWN))], contact=True, start=q)
+    # 只预检倾斜和卸载的可达性，实际方向由接触状态机选择。
+    for sign in (-1, 1):
+        turn = rotation_matrix([0., sign * np.deg2rad(6), 0.]) @ DOWN
+        edge = tip + [sign * min(0.003, site.servo['max_push_m']), 0., 0.]
+        guard.preview([frame.to_base(edge - turn @ g.tip_tcp, turn)], contact=True, start=q)
+    return targets
+
+
+def estimated_insertion(s, still, settings):
+    """底面最高点确定深度，最低点用于防撞。TCP 只能估计工件状态。"""
+    g = s.geometry
+    extent = abs(s.rotation[2, :2]) @ (np.asarray(g.peg[:2]) / 2)
+    depth = g.edge - s.tip[2] - extent
+    relative = (s.centers - s.tip) @ s.rotation
+    minimum = g.edge / 2 + g.peg[0] / 4
+    between = relative[0, 0] < -minimum and relative[1, 0] > minimum
+    aligned = (abs(relative[:, 1]) < g.peg[1] / 4).all() and abs(s.axis @ s.rotation[:, 0]) >= np.cos(np.deg2rad(5))
+    quiet = abs(s.wrench[2]) < settings.edge_n and np.linalg.norm(s.wrench[:2]) < settings.stuck_n
+    passed = (still and between and aligned and quiet and s.rotation[2, 2] >= np.cos(np.deg2rad(5))
+              and depth >= g.edge - 0.002 and s.tip[2] - extent >= 0.00025)
+    return float(depth), bool(passed)
+
+
+def insert_held(stream, settings):
+    site, guard = stream.site, stream.guard
+    frame, estimate = guard.frame, guard.estimate
+    guide = before = held_since = None
+    start = progress = monotonic()
+    best_depth = best_gap = -np.inf
+    stream.contact = True
+    while monotonic() - start < site.motion.completion_timeout_s:
+        sample = stream.read()
+        now = sample.state.timestamp_s
+        tcp, tool = frame.to_task(sample.tcp, sample.rotation)
+        reference, _ = frame.to_task(stream.reference, stream.orientation)
+        s = Sensors(tcp, tool, reference, sample.width, stream.force.for_guide(),
+                    estimate.centers.copy(), estimate.rotations.copy(), site.geometry)
+        if before is None:
+            guide = ContactGuide.start(s, settings)
+        else:
+            estimate.propagate(before, s, guide)
+            s = replace(s, centers=estimate.centers.copy())
+            guard.update(sample.width)
+        margin = float(boundary_margin(s.centers, s.rotations, site.geometry))
+        if (margin < site.servo['boundary_reserve_m']
+                or np.linalg.norm(s.centers - estimate.initial, axis=1).max() > site.servo['max_push_m']):
+            raise MotionSafetyError('侧块估计越界或超过推拨行程')
+        depth, passed = estimated_insertion(s, sample.still, settings)
+        if depth > best_depth + 0.0002 or s.gap > best_gap + 0.0002:
+            best_depth, best_gap = max(depth, best_depth), max(s.gap, best_gap)
+            progress = now
+        if now - progress > 6.:
+            raise MotionSafetyError('连续 6 秒插入深度与开口均无进展')
+        if passed:
+            if held_since is None:
+                held_since = now
+        else:
+            held_since = None
+        held = 0. if held_since is None else now - held_since
+        # 力矩参考点与控制输入一致，换表达轴时不叠加 Task 原点至 TCP 的力臂。
+        stream.log.record('insertion', depth_mm=depth * 1000, hold_s=held, gap_m=float(s.gap),
+                          margin_m=margin, tip_task_m=s.tip.tolist(), tcp_task_m=tcp.tolist(),
+                          tool_task=tool.tolist(), centers_task_m=s.centers.tolist(), yaw_rad=s.yaw.tolist(),
+                          wrench_tcp=s.wrench.tolist(), wrench_base=transform_wrench(s.wrench, sample.rotation).tolist(),
+                          wrench_task=transform_wrench(s.wrench, tool).tolist(),
+                          confidence=estimate.confidence.tolist(), push=bool(guide.push),
+                          retry=bool(guide.retry), retract=bool(guide.retract), direction=int(guide.direction))
+        if held >= 0.5:
+            return dict(estimated_success=True, duration_s=monotonic() - start,
+                        depth_mm=depth * 1000, margin_mm=margin * 1000, hold_s=held)
+        base = guide.update(s, guide.margins(s))
+        dp, dr = combine(base, np.zeros(6), s.offset)
+        stream.send(frame.axes @ dp, frame.axes @ dr)
+        before = s
+    raise MotionSafetyError('插入超时，未达到稳定深度及接触条件')
+
+
+def run_insertion(site, arm, snapshot, jaw, log, args, report):
+    width = site.jaw_width(jaw)
+    with RealSenseCamera(serial=site.calibration.camera_serial, timeout_ms=args.camera_timeout_ms) as camera:
+        warm_up_vision(camera)
+        frame, estimate, start, vision = observe_insertion(site, camera, arm, snapshot)
+    log.stage('localization', **vision)
+    print_json(vision)
+    guard = InsertionGuard(site, snapshot, width, frame=frame, estimate=estimate)
+    targets = insertion_path(site, guard, start)
+    preview = dict(**vision, path=[dict(tcp_m=p.tolist(), rotation=r.tolist()) for p,r in targets],
+                   max_force_n=site.force['max_force_n'], max_torque_nm=site.force['max_torque_nm'])
+    log.stage('insertion_preflight', **preview)
+    if not args.execute:
+        return dict(status='read_only', **preview)
+    settings = force_settings(site, report)
+    preview = dict(**preview, settings=asdict(settings), compensate_pitch=report['compensate_pitch'],
+                   contact_sign=site.force['contact_sign'], measurement_origin_tcp_m=site.force['measurement_origin_tcp_m'])
+    with PoseStream(arm, guard, jaw, log) as stream:
+        stream.force = ToolForce(site, report)
+        stream.confirm('insert_held', preview)
+        log.stage('approach')
+        stream.baseline()
+        for target in targets:
+            stream.move(target)
+        log.stage('entry_tare')
+        stream.baseline(entry=True)
+        reference = 'sdk' if site.force['measurement_origin_tcp_m'] is None else 'peg_tip'
+        log.stage('insertion', settings=asdict(settings), wrench_reference=reference)
+        result = insert_held(stream, settings)
+    log.stage('estimated_success', **result)
+    print_json(result)
+    answers = {}
+    for key, label in [('inserted', '实际插入成功'), ('slip', '发生滑移'), ('out_of_bounds', '侧块越界')]:
+        reply = input(f'{label}？[y/n，回车暂不确认] ').strip().lower()
+        answers[key] = {'y': True, 'n': False}.get(reply)
+    if answers['inserted'] is False or answers['slip'] or answers['out_of_bounds']:
+        status = 'operator_rejected'
+    else:
+        status = 'estimated_success' if None in answers.values() else 'operator_confirmed'
+    return dict(status=status, **result, operator=answers)

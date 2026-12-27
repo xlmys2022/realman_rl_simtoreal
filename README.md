@@ -1,6 +1,6 @@
 # RealMan RL Sim-to-Real
 
-RML63II-6FB、EG2-4C2 和腕部 D435。三个任务共享 MuJoCo 场景加载、运动学和 SB3 PPO。真机只提供已有的 Reach → Lift 流程。Insertion 目前只在仿真中运行。
+RML63II-6FB、EG2-4C2 和腕部 D435。三个仿真任务共享 MuJoCo 场景加载、运动学和 SB3 PPO。真机提供 Reach → Lift 和预夹持 Insertion 两个入口。后者只运行传统柔顺控制。
 
 ## 环境
 
@@ -51,6 +51,29 @@ python -m unittest discover -s tests
 训练按完整 PPO 更新计步，`--steps` 会向上取整到 `n_envs × n_steps` 的整数倍。终端和 CSV 显示最近 100 个已完成回合的成功率、平均回报、任务指标和耗时。每次运行只生成 `outputs/<任务>_<时间>/train.csv` 和 `final/`。需要中途保存时指定 `--checkpoint-every N`，单位为完整更新次数。测试使用临时目录，不会覆盖正式模型。
 
 ## 现场检查与部署
+
+### 预夹持 Insertion
+
+使用 [插入配置](configs/realman_insertion.json)。先在现场确认控制器、SDK 版本和透传能力，核对 `Base / Grip_plus`、256 mm TCP、碰撞保护和独立急停。仅限水平桌面。手动夹紧长方体，20 mm 边沿 TCP X，40 mm 边沿夹指闭合轴，底面朝 TCP +Z。操作员在运动范围外确认净空和持物可靠性。程序不会操作夹爪。
+
+1. 量取桌面 Base Z、两侧块边长、插入块尺寸、TCP 至底面中心的向量 `tip_tcp_m`。配置中的 −40、40、20×40×70、44 mm 是起始值。核实腕部相机及支架包络、线缆扫掠和两色 HSV。按现场可用空间设置 `motion.workspace_min_m / workspace_max_m`，默认大范围只供预检。碰撞模型不包含现场杂物。
+2. 按 [五姿态测力](tools/README.md#预夹持插入测力) 填入夹持范围、过载上限与力方向，取得本次装夹可用的测力报告。以下命令均从仓库根目录执行。`--validate-site` 只检查配置并列出缺项，不连接设备。
+
+```bash
+python -I scripts/deploy.py insertion --validate-site
+# 人工摆块并调整观察位，让两个顶面完整可见。只读复核工位、间隙、四角和候选路径
+python -I scripts/deploy.py insertion --ip "$CONTROLLER_IP"
+# 将 FORCE_REPORT 设为通过测力后终端打印的 summary.json 实际路径
+python -I scripts/deploy.py insertion --ip "$CONTROLLER_IP" --force-report "$FORCE_REPORT" --execute
+```
+
+3. 首次选约 25 mm 净间隙。执行入口会重新取 12 帧，至少 8 帧双侧有效。查看 `task_yaw_deg`、`gap_m`、`corners_base_m`、起点和扫掠路径，确认现场未变后输入 `INSERT_HELD`。仅初始定位使用 D435。Task 原点在两中心中点下方的桌面上，+X 沿两内表面法向的角平分线，由第一种颜色指向第二种颜色，+Z 朝上。虚拟区域固定为 Task X ±60、Y ±25 mm，无需实体标记。侧块估计更新不移动边界。
+4. 程序测静态零偏，经抬高、转向、平移、下降到达入口，在净空处再次测零。控制器在 Task 中计算插入端偏移和姿态增量，换到 Base 下发绝对 TCP 位姿。全程用 `rm_movep_canfd` 低跟随，每周期检查实际关节、TCP、夹持和六维力。读写超时、回读异常、超限或连续 6 秒无进展均中止，运动故障请求止停且不重发动作。止停不明时立即使用现场急停。
+5. 默认 40 mm 侧块要求估计深度至少 38 mm，姿态、夹持、接触和静止条件连续满足 0.5 秒。停稳后保持夹持，在终端依次确认插入成功、滑移和越界。人工按现场规程恢复。常规间隙通过后逐步缩小间隙，再引入单侧偏航或错位。插入中无法直接观测滑移或侧块真实边界。
+
+每次在 `real_data/runs/` 新建目录。`summary.json` 保存配置、观测、阶段、时延、完成时间及结果或错误，`trace.jsonl` 保存回读、透传指令、力、估计间隙、深度和边界余量。真机参数与仿真配置分开。按需用 `--profile` 给测力和插入指定同一份现场配置。
+
+### Reach → Lift
 
 ```bash
 # 完全离线，校验两个模型、标定、工位、零位到观察位的路径

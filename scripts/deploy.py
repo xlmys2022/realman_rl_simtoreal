@@ -1,4 +1,4 @@
-"""Reach + Lift 真机部署。离线检查用 --validate-site，默认禁止运动。"""
+"""Reach + Lift 真机部署，或使用 insertion 子命令执行预夹持传统插入。"""
 
 import argparse
 import sys
@@ -10,7 +10,9 @@ from realman_rl_simtoreal.deployment import (
     DEFAULT_REACH_CHECKPOINT,
     LIVE_CONTROL_PERIOD_MS,
     RunLog,
+    insertion_command,
     print_json,
+    run_insertion,
     run_ppo,
 )
 from realman_rl_simtoreal.hardware.arm import add_arm_arguments
@@ -19,6 +21,12 @@ from realman_rl_simtoreal.vision import load_calibration
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['insertion']:
+        parser = argparse.ArgumentParser(prog='deploy.py insertion', description='预夹持插入，默认只读视觉与路径预检')
+        parser.add_argument('--force-report', type=Path, help='通过测力测试的 summary.json')
+        parser.add_argument('--camera-timeout-ms', type=int, default=2000)
+        return insertion_command(parser, argv[1:], run_insertion)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lift-model", dest="model", type=Path, default=DEFAULT_PPO_CHECKPOINT)
     parser.add_argument("--reach-model", type=Path, default=DEFAULT_REACH_CHECKPOINT)

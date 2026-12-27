@@ -34,13 +34,16 @@ def _check_status(operation, status):
 
 
 @lru_cache(maxsize=1)
-def _load_sdk():
+def _load_sdk(dual=False):
     try:
         sdk = import_module("Robotic_Arm.rm_robot_interface")
     except (ImportError, OSError) as exc:
         raise HardwareError(f"无法加载 RealMan SDK，请安装 硬件依赖 .[hardware] · {exc}") from exc
-    # 单线程模式逐条等待回执，由适配器管理采样与运动超时。
-    _check_status("初始化 RealMan SDK", sdk.rm_init(sdk.rm_thread_mode_e.RM_SINGLE_MODE_E))
+    # SDK 线程模式是进程全局的。两个 CLI 各自独占进程，不在活动会话间切换。
+    if _load_sdk.cache_info().currsize:
+        raise HardwareError("切换 SDK 线程模式需要单独启动进程")
+    modes = sdk.rm_thread_mode_e
+    _check_status("初始化 RealMan SDK", sdk.rm_init(modes.RM_DUAL_MODE_E if dual else modes.RM_SINGLE_MODE_E))
     return sdk
 
 
@@ -57,7 +60,9 @@ class RealManConnection:
 
     _session_lock = Lock()
 
-    def __init__(self, ip, port, timeout_ms):
+    def __init__(self, ip, port, timeout_ms, *, pose_stream=False):
+        self.pose_stream = pose_stream
+        self.event_failure = False
         self.ip = str(IPv4Address(ip))
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("控制器端口必须为 1–65535")
@@ -102,7 +107,7 @@ class RealManConnection:
             self._owns_session = True
             try:
                 self._observer = _load_observer(self.ip, self.port)
-                self._sdk = _load_sdk()
+                self._sdk = _load_sdk(True) if self.pose_stream else _load_sdk()
                 self._client = self._sdk.RoboticArm()
                 self._client.rm_set_timeout(self.timeout_ms)
                 try:
@@ -112,6 +117,17 @@ class RealManConnection:
                 if handle.id <= 0:
                     raise HardwareError(f"连接 RealMan {self.ip}:{self.port} 失败（句柄 {handle.id}）")
                 self.connected = True
+                if self.pose_stream:
+                    # C 库持有函数指针，在 SDK 模块上保留强引用直到替换回调。
+                    handle_id = handle.id
+
+                    def event(data):
+                        if data.handle_id == handle_id and data.event_type == 1 and not data.trajectory_state:
+                            self.event_failure = True
+
+                    callback = self._sdk.rm_event_callback_ptr(event)
+                    self._client.rm_get_arm_event_call_back(callback)
+                    self._sdk._insertion_callback = callback
             except BaseException as exc:
                 try:
                     self.close()
@@ -211,8 +227,9 @@ def _six(values, label):
 class RealManArm:
     """with 块管理连接。动作须显式启用、提供现场限值并逐条人工确认。"""
 
-    def __init__(self, ip, *, port=8080, timeout_ms=500, enable_motion=False, limits=None, confirm=None):
-        self._connection = RealManConnection(ip, port, timeout_ms)
+    def __init__(self, ip, *, port=8080, timeout_ms=500, enable_motion=False, limits=None, confirm=None,
+                 pose_stream=False):
+        self._connection = RealManConnection(ip, port, timeout_ms, pose_stream=pose_stream)
         if enable_motion is True and not isinstance(limits, MotionLimits):
             raise ValueError("启用运动需要显式提供现场 MotionLimits")
         self.ip = self._connection.ip
@@ -342,6 +359,32 @@ class RealManArm:
     def read_trajectory(self):
         """读回控制器轨迹类型枚举。0 表示无活动轨迹。"""
         return self._connection.read_trajectory()
+
+    def read_force(self):
+        """同一 SDK 回包的四个坐标通道，保留主机查询窗口。"""
+        with self._lock:
+            start = monotonic()
+            raw = self._connection.read('rm_get_force_data')
+            end = monotonic()
+        if not isinstance(raw, dict):
+            raise HardwareError('六维力回包无效')
+        names = ('force_data', 'zero_force_data', 'work_zero_force_data', 'tool_zero_force_data')
+        return {key: _six(raw.get(key), key).copy() for key in names}, (start, end)
+
+    def read_software(self):
+        return self._connection.read('rm_get_arm_software_info')
+
+    def _send_pose(self, pose):
+        """只接收已预检的 Base/Grip_plus 绝对位姿，米、wxyz，低跟随。"""
+        with self._lock:
+            self.require_motion_enabled()
+            if not self._connection.pose_stream or self._connection.event_failure:
+                raise MotionSafetyError('位姿透传会话不可用或收到轨迹失败事件')
+            if (np.shape(pose) != (7,) or not np.isfinite(pose).all()
+                    or abs(np.linalg.norm(pose[3:]) - 1) > 1e-6):
+                raise MotionSafetyError('无效的位姿透传目标')
+            self._limits.require_in_workspace(pose[:3], '透传目标')
+            self._connection.command('rm_movep_canfd', pose.tolist(), False, 0, 0)
 
     def require_motion_enabled(self):
         if not self._motion_enabled or self._faulted:

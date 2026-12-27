@@ -724,3 +724,246 @@ class TransportRegressionTests(unittest.TestCase):
         self.assertTrue(transport._grip_verified)
         self.assertIsNone(transport._force_pick_at)
         self.assertFalse(transport._requires_force_pick(grasp_tcp, 0.019))
+
+
+class InsertionHardwareTests(unittest.TestCase):
+    """全程使用运动学替身与虚拟时间，不初始化硬件 SDK。"""
+
+    def setUp(self):
+        from realman_rl_simtoreal.control import ArmState
+        from realman_rl_simtoreal.hardware.safety import InsertionGuard
+        from realman_rl_simtoreal.insertion import DOWN, matrices
+        from realman_rl_simtoreal.preflight import InsertionSite
+
+        self.site = site = InsertionSite()
+        site.force.update(max_force_n=2., max_torque_nm=0.5, contact_sign=-1)
+        site.grip.update(held_feedback_raw=[530, 560], held_force_g=[100, 400])
+        self.clock = 1.
+        self.patches = ExitStack()
+        self.addCleanup(self.patches.close)
+
+        def advance(dt):
+            self.clock += dt
+
+        for path in ('deployment', 'hardware.arm', 'hardware.gripper', 'hardware.servo'):
+            self.patches.enter_context(patch('realman_rl_simtoreal.' + path + '.monotonic', lambda: self.clock))
+        self.patches.enter_context(patch('realman_rl_simtoreal.hardware.servo.sleep', advance))
+        self.jaw = GripperState(True, True, 548, 200, 25, 6, 0, 0.)
+        self.client = Mock()
+        self.client.rm_get_arm_current_trajectory.return_value = {'return_code': 0, 'trajectory_type': 0}
+        self.client.rm_get_current_work_frame.return_value = (0, dict(name='Base', pose=[0.]*6))
+        self.client.rm_get_current_tool_frame.return_value = (0, dict(name='Grip_plus', pose=[0,0,.256,0,0,0]))
+        self.client.rm_get_collision_stage.return_value = (0, 4)
+        self.client.rm_get_gripper_state.return_value = (0, dict(status=1, enable_state=1, actpos=548,
+                                                                current_force=200, temperature=25, mode=6, error=0))
+        self.client.rm_set_arm_stop.return_value = 0
+        self.w = np.zeros(6)
+        channels = ('force_data', 'zero_force_data', 'tool_zero_force_data', 'work_zero_force_data')
+        def measured():
+            values = self.w.copy()
+            values[0] += .001 * np.sin(self.clock * 80)
+            return 0, dict.fromkeys(channels, values)
+
+        self.client.rm_get_force_data.side_effect = measured
+        self.arm = RealManArm('192.0.2.1', enable_motion=True, limits=site.motion, pose_stream=True,
+                              confirm=lambda *_: True)
+        self.arm._connection._client = self.client
+        self.arm._connection.connected = True
+        self.snapshot = snap = SimpleNamespace(joint_low=np.array(REALMAN_HARDWARE.joint_min_deg),
+                                              joint_high=np.array(REALMAN_HARDWARE.joint_max_deg),
+                                              controller_tool=site.motion.T_flange_tcp, collision_stage=4)
+        self.guard = InsertionGuard(site, snap, .04)
+        kin = self.guard.kin
+        self.q = kin.solve_ik(np.array([.34, .01, .085]), np.deg2rad([0,6,89,0,85,-180]), np.array(DOWN)).q
+
+        def state():
+            p, r = kin.fk(self.q)
+            flange = np.eye(4)
+            flange[:3, :3], flange[:3, 3] = r, p - r[:, 2] * .256
+            rpy = [np.arctan2(r[2, 1], r[2, 2]), -np.arcsin(r[2, 0]), np.arctan2(r[1, 0], r[0, 0])]
+            return ArmState(np.rad2deg(self.q), np.r_[p, rpy], flange, (0,), self.clock, self.clock)
+
+        self.arm.read_state = state
+        self.arm.motion_snapshot = lambda: snap
+        snap.state = state()
+        snap.tcp, snap.rotation = kin.fk(self.q)
+
+        def follow(pose, high, mode, radio):
+            self.assertEqual((high, mode, radio), (False, 0, 0))
+            r = matrices(np.array(pose[3:]))
+            self.q = kin.solve_ik(pose[:3], self.q, r, position_tolerance=2e-6, damping=.002).q
+            return 0
+
+        self.client.rm_movep_canfd.side_effect = follow
+
+    def test_pose_stream_failure_locks_without_retry(self):
+        from realman_rl_simtoreal.hardware.servo import PoseStream
+
+        with self.assertRaises(HardwareError):
+            with PoseStream(self.arm, self.guard, self.jaw, Mock()) as stream:
+                stream.confirm('test', {})
+                stream.baseline()
+                self.client.rm_movep_canfd.side_effect = lambda *_: -1
+                stream.send(np.zeros(3), np.zeros(3))
+        self.client.rm_movep_canfd.assert_called_once()
+        self.client.rm_set_arm_stop.assert_called_once()
+        with self.assertRaises(MotionSafetyError):
+            self.arm.require_motion_enabled()
+
+    def test_raw_overload_stops_before_filter(self):
+        from realman_rl_simtoreal.hardware.servo import PoseStream
+
+        with self.assertRaisesRegex(MotionSafetyError, '力矩超限'):
+            with PoseStream(self.arm, self.guard, self.jaw, Mock()) as stream:
+                stream.confirm('test', {})
+                stream.baseline()
+                stream.send(np.zeros(3), np.zeros(3))
+                self.w[2] = 2.1
+                stream.read()
+        self.client.rm_set_arm_stop.assert_called_once()
+
+    def test_no_second_command_without_new_feedback(self):
+        from realman_rl_simtoreal.hardware.servo import PoseStream
+
+        with self.assertRaisesRegex(MotionSafetyError, '新鲜反馈'):
+            with PoseStream(self.arm, self.guard, self.jaw, Mock()) as stream:
+                stream.confirm('test', {})
+                stream.baseline()
+                stream.send(np.zeros(3), np.zeros(3))
+                stream.send(np.zeros(3), np.zeros(3))
+        self.client.rm_movep_canfd.assert_called_once()
+        self.client.rm_set_arm_stop.assert_called_once()
+
+    def test_stale_feedback_and_lost_grip(self):
+        from realman_rl_simtoreal.hardware.servo import PoseStream
+
+        with self.assertRaises(HardwareTimeout):
+            with PoseStream(self.arm, self.guard, self.jaw, Mock()) as stream:
+                stream.confirm('test', {})
+                stream.baseline()
+                self.clock += .1
+                stream.send(np.zeros(3), np.zeros(3))
+        self.client.rm_movep_canfd.assert_not_called()
+        with self.assertRaisesRegex(MotionSafetyError, '夹持反馈越界'):
+            with PoseStream(self.arm, self.guard, self.jaw, Mock()) as stream:
+                stream.confirm('test', {})
+                stream.baseline()
+                stream.send(np.zeros(3), np.zeros(3))
+                self.client.rm_get_gripper_state.return_value[1]['current_force'] = 0
+                stream.read()
+        self.client.rm_set_arm_stop.assert_called_once()
+
+    def test_force_curve_and_wrench_reference(self):
+        from realman_rl_simtoreal.control import rotation_matrix, transform_wrench
+        from realman_rl_simtoreal.hardware.servo import ToolForce, force_settings
+        from realman_rl_simtoreal.insertion import DOWN
+        from tools.test_insertion_force import analyze
+
+        site = self.site
+        noise = np.zeros((100, 6))
+        noise[::2, 0], noise[1::2, 0] = .001, -.001
+        slope = np.array([.02, -.01, .01, .001, 0., .001])
+        # 偏置、漂移在 SDK 工具系，旋转测量轴与移动参考点分开验算。
+        bias = np.array([1., -.2, .3, .1, -.05, .01])
+        samples = [noise + bias + a * slope for a in [0, 3, -3, 6, -6, 0]]
+        report = analyze(site, samples[0], samples)
+        self.assertTrue(report['compensate_pitch'])
+        self.assertIsNone(force_settings(site, report).moment_arm_m)
+        site.force['measurement_origin_tcp_m'] = [0., 0., -.256]
+        self.assertEqual(force_settings(site, report).moment_arm_m, 0.)
+        force = ToolForce(site, report)
+        force.tare(samples[0])
+        axes = rotation_matrix([0., 0., 1.8])
+        tool = rotation_matrix([0., np.deg2rad(4.5), 0.]) @ DOWN
+        load = np.array([.2, -.1, -.7, .03, .06, .005])
+        raw, _ = force.update(axes @ tool, bias + 4.5 * slope + load)
+        np.testing.assert_allclose(raw, load, atol=1e-12)
+        # 从法兰移至插入端，力沿 X 的分量产生 -0.3 * Fx 的 Y 向附加力矩。
+        expected = np.array([.2, -.1, -.7, 0., 0., .005])
+        np.testing.assert_allclose(force.for_guide(), -.5 * expected, atol=1e-12)
+        arm = np.array([.01, -.02, -.3])
+        base = transform_wrench(load, axes @ tool, axes @ tool @ arm)
+        task = transform_wrench(base, axes.T)
+        np.testing.assert_allclose(task[:3], tool @ load[:3], atol=1e-12)
+        np.testing.assert_allclose(task[3:], tool @ (load[3:] + np.cross(arm, load[:3])), atol=1e-12)
+        np.testing.assert_allclose(transform_wrench(task, tool.T, -arm), load, atol=1e-12)
+        with self.assertRaises(MotionSafetyError):
+            force.update(axes @ rotation_matrix([0., .13, 0.]) @ DOWN, bias)
+        rejected = analyze(site, samples[0], samples[:-1] + [samples[0] + 1])
+        self.assertEqual(rejected['status'], 'force_test_failed')
+        frozen = analyze(site, samples[0], [np.zeros_like(noise)] * 6)
+        self.assertEqual(frozen['status'], 'force_test_failed')
+        site.period = .1
+        with self.assertRaises(MotionSafetyError):
+            force_settings(site, report)
+
+    def test_force_sweep_and_rotated_insertion(self):
+        from realman_rl_simtoreal.deployment import RunLog
+        from tools.test_insertion_force import run_test
+
+        root = self.patches.enter_context(TemporaryDirectory())
+        log = RunLog(root)
+        args = SimpleNamespace(execute=True, yaw_deg=None, camera_timeout_ms=10)
+        report = run_test(self.site, self.arm, self.snapshot, self.jaw, log, args, None)
+        self.assertEqual(report['status'], 'force_test_passed')
+        self.assertFalse(report['compensate_pitch'])
+        log.finish(**report)
+        report = json.loads(log.summary_path.read_text())
+        self.assertAlmostEqual(report['send_interval_s']['p95_s'], .05)
+        np.testing.assert_allclose(self.arm.read_state().controller_pose_m_rad[:3], self.snapshot.tcp, atol=1e-5)
+        self.check_insertion(report, gap=.025, yaw=30.)
+
+    def test_slow_push_before_retry(self):
+        from realman_rl_simtoreal.hardware.servo import task_pitch
+        from tools.test_insertion_force import analyze
+
+        self.site.period = .1
+        noise = np.zeros((100, 6))
+        noise[::2, 0] = .002
+        report = analyze(self.site, noise, [noise] * 6)
+        measure = self.client.rm_get_force_data.side_effect
+
+        def edge_load():
+            tcp, tool = self.guard.kin.fk(self.q)
+            tip = tcp + tool @ self.site.geometry.tip_tcp
+            self.w[0] = .2 if tip[2] < .001 and abs(task_pitch(tool)) > .04 else 0.
+            return measure()
+
+        self.client.rm_get_force_data.side_effect = edge_load
+        rows = self.check_insertion(report, gap=.017, yaw=-25.)
+        self.assertTrue(any(r['push'] for r in rows))
+        self.assertFalse(any(r['retry'] for r in rows))
+        self.assertGreater(rows[-1]['gap_m'], .021)
+
+    def check_insertion(self, report, gap, yaw):
+        from realman_rl_simtoreal.control import rotation_matrix
+        from realman_rl_simtoreal.deployment import RunLog, run_insertion
+        from realman_rl_simtoreal.preflight import fuse_sides
+
+        args = SimpleNamespace(execute=True, camera_timeout_ms=10)
+        angle = np.deg2rad(yaw)
+        axis = rotation_matrix([0., 0., angle])[:, 0]
+        pair = [(np.array([.36, .02, -.02]) + sign * axis * (.04 + gap) / 2, angle, 1.) for sign in (-1, 1)]
+        vision = fuse_sides(self.site, [pair] * 12)
+        log = RunLog(self.patches.enter_context(TemporaryDirectory()))
+        with patch('realman_rl_simtoreal.deployment.print_json'), \
+             patch('realman_rl_simtoreal.deployment.RealSenseCamera'), \
+             patch('realman_rl_simtoreal.deployment.warm_up_vision'), \
+             patch('realman_rl_simtoreal.deployment.observe_insertion', return_value=vision) as observe, \
+             patch('builtins.input', side_effect=['y', 'n', 'n']):
+            result = run_insertion(self.site, self.arm, self.snapshot, self.jaw, log, args, report)
+        log.finish(**result)
+        observe.assert_called_once()
+        self.assertEqual(result['status'], 'operator_confirmed')
+        self.assertGreaterEqual(result['depth_mm'], 38)
+        self.assertGreaterEqual(result['hold_s'], .5)
+        self.client.rm_movel.assert_not_called()
+        self.assertFalse(any('set_gripper' in call[0] for call in self.client.method_calls))
+        rows = [r for r in log._events if r['event'] == 'insertion']
+        axes = vision[0].axes
+        for key in ('wrench_base', 'wrench_task'):
+            self.assertEqual(len(rows[0][key]), 6)
+        base = np.array([r['wrench_base'] for r in rows]).reshape(-1, 2, 3)
+        task = np.array([r['wrench_task'] for r in rows]).reshape(-1, 2, 3)
+        np.testing.assert_allclose(base @ axes, task, atol=1e-12)
+        return rows

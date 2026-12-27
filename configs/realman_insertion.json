@@ -1,0 +1,52 @@
+{
+  "calibration": "../real_data/calibration/calibration.20261127.json",
+  "gripper_calibration": "../real_data/calibration/gripper_gap.onsite_ppo.json",
+  "geometry": {
+    "table_z_base_m": -0.040,
+    "edge_m": 0.040,
+    "peg_m": [0.020, 0.040, 0.070],
+    "tip_tcp_m": [0.0, 0.0, 0.044],
+    "entry_clearance_m": 0.010,
+    "camera_half_size_m": [0.070, 0.025, 0.025]
+  },
+  "vision": {
+    "side_hsv": [[[98, 100, 35], [121, 255, 255]], [[71, 100, 35], [94, 255, 255]]],
+    "max_spread_m": 0.0015,
+    "max_yaw_spread_deg": 3.0
+  },
+  "motion": {
+    "workspace_min_m": [-0.9, -0.9, -0.035],
+    "workspace_max_m": [0.9, 0.9, 1.0],
+    "max_linear_speed_m_s": 0.005,
+    "max_step_m": 0.0005,
+    "max_path_error_m": 0.001,
+    "completion_timeout_s": 60.0
+  },
+  "servo": {
+    "period_ms": 50,
+    "contact_speed_m_s": 0.002,
+    "angular_speed_deg_s": 3.0,
+    "joint_speed_deg_s": 10.0,
+    "max_angular_lag_deg": 1.0,
+    "max_tilt_deg": 7.0,
+    "max_push_m": 0.010,
+    "boundary_reserve_m": 0.0005
+  },
+  "gripper": {
+    "held_feedback_raw": null,
+    "held_force_g": null,
+    "max_change_raw": 12
+  },
+  "force": {
+    "max_force_n": null,
+    "max_torque_nm": null,
+    "contact_sign": null,
+    "measurement_origin_tcp_m": null,
+    "filter_alpha_50ms": 0.5,
+    "lateral_n": 0.045,
+    "onset_n": 0.15,
+    "edge_n": 0.28,
+    "trim_n": 0.35,
+    "stuck_n": 0.38
+  }
+}

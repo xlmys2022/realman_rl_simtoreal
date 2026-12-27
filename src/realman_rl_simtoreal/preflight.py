@@ -13,10 +13,11 @@ from . import CONFIGS, REALMAN_TABLETOP
 from .control import GripperState, find_observation_route, joint_edge_samples, observation_solution
 from .hardware import HardwareError
 from .hardware.arm import MotionSnapshot, require_grip_plus
-from .hardware.gripper import JAW_IDLE_MODES, RealManGripper
+from .hardware.gripper import JAW_IDLE_MODES, RealManGripper, load_gripper_calibration
 from .hardware.safety import GripperLimits, GripperOpeningLimits, MotionLimits, MotionSafetyError, WorkcellCollision
 from .lift import make_visual_tracker
-from .vision import CalibrationError, RealCubeLocalizer
+from .insertion import AREA_HALF, DOWN, InsertionGeometry, SlotEstimate, TaskFrame, boundary_margin, locate_sides, slot
+from .vision import CalibrationError, RealCubeLocalizer, load_calibration
 
 GRASP_STAGES = ("open", "align", "pregrasp", "descend", "close", "lift")
 DEFAULT_PROFILE = CONFIGS / "realman.json"
@@ -738,3 +739,143 @@ def prepare_ppo_start(policy, site, arm, gaps, plan, *, action='prepare_observat
         gripper=asdict(jaw),
         gripper_width_m=gaps.gap_from_feedback(jaw.opening_raw, 'closing'),
     )
+
+
+INSERTION_PROFILE = CONFIGS / 'realman_insertion.json'
+
+
+class InsertionSite:
+    """真机插入与测力共用一份工位参数。未填现场值仍可离线检查和只读采样。"""
+
+    def __init__(self, path=INSERTION_PROFILE):
+        path = Path(path).resolve()
+        data = read_site(path)
+        self.calibration = load_calibration(path.parent / data['calibration'])
+        if self.calibration.camera_parent != 'tcp' or self.calibration.camera_serial != REALMAN_TABLETOP.camera_serial:
+            raise CalibrationError('需要当前 Grip_plus 腕部 D435 标定')
+        expected = np.eye(4)
+        expected[2, 3] = REALMAN_TABLETOP.flange_tcp_m
+        if not np.allclose(self.calibration.T_flange_tcp, expected, atol=1e-6, rtol=0):
+            raise CalibrationError('工具长度与 Grip_plus 不一致')
+        self.gaps = load_gripper_calibration(path.parent / data['gripper_calibration'])
+        # MotionLimits 的速度百分比只供规划类指令使用，透传独立限制每帧速度。
+        self.motion = MotionLimits(**data['motion'], max_speed_pct=1, T_flange_tcp=expected)
+        self.vision, self.servo = data['vision'], data['servo']
+        self.grip, self.force = data['gripper'], data['force']
+        geom = data['geometry']
+        self.table = float(geom['table_z_base_m'])
+        self.clearance = float(geom['entry_clearance_m'])
+        self.camera_half = np.asarray(geom['camera_half_size_m'], float)
+        self.geometry = g = InsertionGeometry((0., 0.), 0., geom['edge_m'],
+                                               tuple(geom['peg_m']), tuple(geom['tip_tcp_m']))
+        if (not np.isfinite(self.table) or not 0.005 <= self.clearance <= 0.1
+                or not 0.03 <= g.edge <= 0.05 or len(g.peg) != 3 or len(g.tip_tcp) != 3
+                or not np.isfinite([g.peg, g.tip_tcp, self.camera_half]).all()
+                or min(g.peg) <= 0 or not 0 < g.tip_tcp[2] < g.peg[2] or min(self.camera_half) <= 0):
+            raise ValueError('现场方块、预夹持或相机几何无效')
+        self.gaps.require_coverage(g.peg[1] - 0.001, g.peg[1] + 0.001)
+        hsv = np.asarray(self.vision['side_hsv'])
+        if (hsv.shape != (2, 2, 3) or hsv.dtype.kind not in 'iu' or np.any(hsv < 0)
+                or np.any(hsv > [179, 255, 255]) or np.any(hsv[:, 0] > hsv[:, 1])):
+            raise ValueError('需要按左右排列的两组 HSV 范围')
+        f, s = self.force, self.servo
+        self.period = s['period_ms'] / 1000
+        self.angular_speed = np.deg2rad(s['angular_speed_deg_s'])
+        if (not 0.05 <= self.period <= 0.1 or not 0 < self.angular_speed < np.pi
+                or not 6 < s['max_tilt_deg'] < 90 or not 0 < s['contact_speed_m_s'] <= self.motion.max_linear_speed_m_s
+                or not 0 < f['filter_alpha_50ms'] <= 1 or not 0 < f['onset_n'] < f['edge_n'] <= f['trim_n']
+                or not 0 < f['lateral_n'] < f['stuck_n'] or not 0 <= s['boundary_reserve_m'] < min(AREA_HALF)):
+            raise ValueError('插入周期、速度、边界或力参数无效')
+        for value in (s['max_angular_lag_deg'], s['joint_speed_deg_s'], s['max_push_m'],
+                      self.grip['max_change_raw'], self.vision['max_spread_m'], self.vision['max_yaw_spread_deg'],
+                      f['trim_n'], f['stuck_n']):
+            if not isfinite(value) or value <= 0:
+                raise ValueError('插入安全参数需要正的有限数值')
+        for key in ('held_feedback_raw', 'held_force_g'):
+            bounds = self.grip[key]
+            if bounds is not None and (len(bounds) != 2 or not all(type(x) is int for x in bounds)
+                                       or not 0 < bounds[0] <= bounds[1]):
+                raise ValueError(f'无效的夹持反馈区间 {key}')
+        for key in ('max_force_n', 'max_torque_nm'):
+            if f[key] is not None and (not isfinite(f[key]) or f[key] <= 0):
+                raise ValueError(f'无效的过载保护 {key}')
+        origin = f['measurement_origin_tcp_m']
+        if origin is not None and (np.shape(origin) != (3,) or not np.isfinite(origin).all()):
+            raise ValueError('力矩测点需要 TCP 系三维位置')
+        if f['contact_sign'] is not None and (type(f['contact_sign']) is not int or f['contact_sign'] not in (-1, 1)):
+            raise ValueError('需实测 contact_sign 为 1 或 -1')
+
+    def missing(self, *, test=False):
+        keys = ['held_feedback_raw', 'held_force_g', 'max_force_n', 'max_torque_nm']
+        if not test:
+            keys.append('contact_sign')
+        return [key for key in keys if (self.grip | self.force)[key] is None]
+
+    def jaw_width(self, state, initial_raw=None):
+        RealManGripper.verify_ready(state)
+        width = self.gaps.gap_from_feedback(state.opening_raw, 'closing')
+        for key, value in [('held_feedback_raw', state.opening_raw), ('held_force_g', state.force_g)]:
+            bounds = self.grip[key]
+            if bounds is not None and not bounds[0] <= value <= bounds[1]:
+                raise MotionSafetyError(f'预夹持反馈越界 {key}={value}')
+        if (state.mode != 6 or abs(width - self.geometry.peg[1]) > 0.004
+                or initial_raw is not None and abs(initial_raw - state.opening_raw) > self.grip['max_change_raw']):
+            raise MotionSafetyError(f'预夹持状态异常 · {state}')
+        return width
+
+
+def fuse_sides(site, detections):
+    """只融合双侧同时有效的观测。90° 周期角差在中心连线附近展开。"""
+    if len(detections) < 8:
+        raise MotionSafetyError(f'双侧块有效观测不足 8 帧，收到 {len(detections)} 帧')
+    xyz = np.array([[p for p, _, _ in row] for row in detections])
+    yaw = np.array([[a for _, a, _ in row] for row in detections])
+    scores = np.array([[c for _, _, c in row] for row in detections])
+    delta = np.median(xyz[:, 1] - xyz[:, 0], axis=0)
+    heading = np.arctan2(delta[1], delta[0])
+    yaw = heading + (yaw - heading + np.pi / 4) % (np.pi / 2) - np.pi / 4
+    spread = np.linalg.norm(xyz - np.median(xyz, axis=0), axis=2)
+    angular = abs(yaw - np.median(yaw, axis=0))
+    use = ((spread <= site.vision['max_spread_m'])
+           & (np.rad2deg(angular) <= site.vision['max_yaw_spread_deg'])).all(axis=1)
+    if use.sum() < 8:
+        raise MotionSafetyError('双侧块位置或方向离散过大')
+    centers = np.median(xyz[use], axis=0)
+    angles = np.angle(np.mean(np.exp(4j * yaw[use]), axis=0)) / 4
+    frame, local, rotations = TaskFrame.from_sides(centers, angles, site.table)
+    g = site.geometry
+    if abs(local[:, 2] - g.edge / 2).max() > 0.003:
+        raise MotionSafetyError('视觉顶面高度与现场桌面不符')
+    local[:, 2] = g.edge / 2
+    estimate = SlotEstimate.stationary(local, rotations, g.edge, scores[use].mean(axis=0), monotonic())
+    margin = boundary_margin(local, rotations, g)
+    if margin < site.servo['boundary_reserve_m'] or estimate.initial_gap <= 0:
+        raise MotionSafetyError('侧块超出初始活动区域或间隙无效')
+    center, _, gap, _ = slot(local, rotations, g.edge)
+    if g.peg[0] - gap > site.servo['max_push_m']:
+        raise MotionSafetyError('开口不足且超出允许推拨距离')
+    start = np.r_[center[:2], g.edge + site.clearance] - np.array(DOWN) @ g.tip_tcp
+    corners = np.array([frame.to_base([x, y, 0], np.eye(3))[0]
+                        for x, y in np.array(AREA_HALF) * [[-1,-1], [1,-1], [1,1], [-1,1]]])
+    report = dict(valid_frames=int(use.sum()), centers_base_m=centers.tolist(),
+                  task_yaw_deg=float(np.rad2deg(np.arctan2(frame.axes[1, 0], frame.axes[0, 0]))),
+                  side_yaw_mod90_rad=angles.tolist(), T_base_task=frame.base_from_task.tolist(),
+                  corners_base_m=corners.tolist(), margin_m=float(margin), gap_m=float(gap),
+                  centers_task_m=local.tolist(), rotations_task=rotations.tolist(),
+                  start_tcp_base_m=frame.to_base(start, np.array(DOWN))[0].tolist())
+    return frame, estimate, start, report
+
+
+def observe_insertion(site, camera, arm, snapshot):
+    require_policy_camera(camera)
+    localizer = RealCubeLocalizer(site.calibration)
+    pairs = []
+    for _ in range(12):
+        frame, state = localizer.wrist_frame(camera, arm)
+        if abs(state.joint_deg - snapshot.state.joint_deg).max() > 0.05:
+            raise MotionSafetyError('观察过程中机械臂移动')
+        sides = locate_sides(frame, site.geometry.edge, site.table + site.geometry.edge,
+                             site.vision['side_hsv'], outline=True)
+        if all(side is not None for side in sides):
+            pairs.append(sides)
+    return fuse_sides(site, pairs)

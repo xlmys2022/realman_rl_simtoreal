@@ -14,6 +14,15 @@ def transform(position, rotation):
     return result
 
 
+def transform_wrench(wrench, rotation, source_origin=(0., 0., 0.)):
+    """将源系力/力矩转换到目标系。source_origin 是源原点在目标系中的位置（m）。
+
+    只换表达轴、保留同一力矩参考点时用零平移。移至另一参考点时加 r × F。
+    """
+    force = rotation @ wrench[:3]
+    return np.r_[force, rotation @ wrench[3:] + np.cross(source_origin, force)]
+
+
 def validate_transform(matrix, label):
     """返回独立的刚体变换副本，平移使用米。"""
     try:
