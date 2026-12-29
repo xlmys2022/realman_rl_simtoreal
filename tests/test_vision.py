@@ -75,6 +75,51 @@ def oblique_sides(tilt_deg, distance, yaw_deg):
 
 
 class RgbdPerceptionTests(unittest.TestCase):
+    def test_insertion_relative_height_and_physical_projection(self):
+        from realman_rl_simtoreal.insertion import locate_sides
+        from realman_rl_simtoreal.preflight import InsertionSite, fuse_sides
+
+        site = InsertionSite()
+        g = site.geometry
+        for tilt, distance, yaw in ((15, .77, 0), (30, .45, 90), (-20, .65, -25), (10, 1.4, 0)):
+            image, centers = oblique_sides(tilt, distance, yaw)
+            samples = []
+            for bias in (-.014, .014):
+                with self.subTest(tilt=tilt, distance=distance, bias=bias):
+                    # 两次观测的相机深度偏差相反，物理顶面、RGB 边缘及相机位姿不变。
+                    noisy = replace(image, depth_m=image.depth_m + bias)
+                    details = []
+                    sides = locate_sides(noisy, g.edge, site.table + g.height, site.vision['side_hsv'],
+                                         height=g.height, local_table=True, diagnostics=details)
+                    for side, center, (_, stats) in zip(sides, centers, details):
+                        self.assertIsNotNone(side, stats)
+                        point, angle, _ = side
+                        self.assertLess(np.linalg.norm(point[:2] - center[:2]), .001)
+                        self.assertLess(abs((np.rad2deg(angle) - yaw + 45) % 90 - 45), 1.)
+                        self.assertGreater(abs(point[2] - center[2]), .010)
+                        if distance == 1.4:
+                            self.assertLess(stats['top_px'], 500)
+                    samples.append(sides)
+            frame, estimate, _, report = fuse_sides(site, samples * 6)
+            self.assertEqual(report['valid_frames'], 12)
+            self.assertAlmostEqual(frame.origin[2], site.table)
+            np.testing.assert_allclose(estimate.centers[:, 2], g.height / 2)
+            np.testing.assert_allclose(np.array(report['centers_base_m'])[:, 2], site.table + g.height / 2)
+
+    def test_insertion_needs_a_table_and_a_raised_object(self):
+        from realman_rl_simtoreal.insertion import locate_sides
+
+        image, _ = oblique_sides(0, .55, 15)
+        on_block = image.rgb.any(axis=2)
+        for depth, reason in ((np.full_like(image.depth_m, .55), '相对顶面高度不符'),
+                              (np.where(on_block, image.depth_m, 0), '局部桌面缺测'),
+                              (np.where(on_block, 0, image.depth_m), '有效深度不足')):
+            details = []
+            sides = locate_sides(replace(image, depth_m=depth), .044, .0012, height=.041,
+                                 local_table=True, diagnostics=details)
+            self.assertEqual(sides, [None, None])
+            self.assertEqual([row['reason'] for _, row in details], [reason, reason])
+
     def test_oblique_insertion_rejects_side_wall_bias(self):
         from realman_rl_simtoreal.insertion import locate_sides
 

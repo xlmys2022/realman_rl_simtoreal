@@ -871,7 +871,9 @@ def fuse_sides(site, detections, *, seen=None, failures=()):
     delta = np.median(xyz[:, 1] - xyz[:, 0], axis=0)
     heading = np.arctan2(delta[1], delta[0])
     yaw = heading + (yaw - heading + np.pi / 4) % (np.pi / 2) - np.pi / 4
-    spread = np.linalg.norm(xyz - np.median(xyz, axis=0), axis=2)
+    # Z 已逐帧按局部桌面验证，只融合平面位姿。视觉绝对高度仅用于诊断。
+    xy = xyz[:, :, :2]
+    spread = np.linalg.norm(xy - np.median(xy, axis=0), axis=2)
     angular = abs(yaw - np.median(yaw, axis=0))
     stable = spread <= site.vision['max_spread_m']
     aligned = np.rad2deg(angular) <= site.vision['max_yaw_spread_deg']
@@ -882,18 +884,16 @@ def fuse_sides(site, detections, *, seen=None, failures=()):
                                 f"方向偏差超过 {site.vision['max_yaw_spread_deg']:g}° 共 {(~aligned.all(axis=1)).sum()} 帧")
     centers = np.median(xyz[use], axis=0)
     angles = np.angle(np.mean(np.exp(4j * yaw[use]), axis=0)) / 4
-    frame, local, rotations = TaskFrame.from_sides(centers, angles, site.table)
     g = site.geometry
     measured_top = centers[:, 2] + g.height / 2
-    if abs(local[:, 2] - g.height / 2).max() > 0.003:
-        raise MotionSafetyError(f'视觉顶面高度与现场桌面不符 · 黄色、深蓝 Z {(measured_top*1000).round(2).tolist()} mm，'
-                                f'预期 {(site.table+g.height)*1000:.2f} ±3 mm')
-    local[:, 2] = g.height / 2
     centers[:, 2] = site.table + g.height / 2
+    frame, local, rotations = TaskFrame.from_sides(centers, angles, site.table)
     estimate = SlotEstimate.stationary(local, rotations, g.edge, scores[use].mean(axis=0), monotonic(), height=g.height)
     margin = boundary_margin(local, rotations, g)
     if margin < site.servo['boundary_reserve_m'] or estimate.initial_gap <= 0:
-        raise MotionSafetyError('侧块超出初始活动区域或间隙无效')
+        raise MotionSafetyError(f'侧块超出初始活动区域或间隙无效 · 稳定定位 {use.sum()} 帧，'
+                                f"边界余量 {margin*1000:.2f} mm，要求 ≥{site.servo['boundary_reserve_m']*1000:g} mm，"
+                                f'间隙 {estimate.initial_gap*1000:.2f} mm')
     center, axis, gap, _ = slot(local, rotations, g.edge, height=g.height)
     if g.peg[0] - gap > site.servo['max_push_m']:
         raise MotionSafetyError('开口不足且超出允许推拨距离')
@@ -945,7 +945,8 @@ def observe_insertion(site, camera, arm, snapshot, *, log=None):
                 raise MotionSafetyError('观察过程中机械臂移动')
             diagnostics = []
             sides = locate_sides(frame, site.geometry.edge, site.table + site.geometry.height,
-                                 site.vision['side_hsv'], height=site.geometry.height, diagnostics=diagnostics)
+                                 site.vision['side_hsv'], height=site.geometry.height, diagnostics=diagnostics,
+                                 local_table=True)
             for rejected, (_, stats) in zip(failures, diagnostics):
                 if 'reason' in stats:
                     rejected.append(stats)

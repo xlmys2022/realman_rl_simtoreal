@@ -258,13 +258,16 @@ class OrangeCubeDetector:
 
     def _component(self, frame):
         """返回最大 HSV 连通域的像素和图像质心。"""
-        import cv2
-
         ranges = iter(self.hsv_ranges or ((self.low, self.high),))
         low, high = next(ranges)
         mask = orange_mask(frame.rgb, low, high)
         for low, high in ranges:
             mask |= orange_mask(frame.rgb, low, high)
+        return self._largest_component(mask)
+
+    def _largest_component(self, mask):
+        import cv2
+
         self.hsv_mask = mask
         n, labels, stats, centroids = cv2.connectedComponentsWithStats(mask)
         self.mask = np.zeros_like(mask)
@@ -338,7 +341,7 @@ class OrangeCubeDetector:
 class UprightCubeDetector(OrangeCubeDetector):
     """由基座系顶面估计正立方块，支持桌面内旋转和斜视。"""
 
-    def _insertion_rectangle(self, frame, uv, top_z):
+    def _insertion_rectangle(self, frame, uv, top_z, color=None):
         """分离同色侧壁。深度有孔洞时，完整色块也须通过同一组顶面几何检查。"""
         import cv2
 
@@ -346,7 +349,7 @@ class UprightCubeDetector(OrangeCubeDetector):
         surface[uv[:, 1], uv[:, 0]] = 255
         surface = cv2.morphologyEx(surface, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
         fits = []
-        for name, mask, size in (('top', surface, 3), ('color', self.mask, 5)):
+        for name, mask, size in (('top', surface, 3), ('color', self.mask if color is None else color, 5)):
             clean = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((size, size), np.uint8))
             contours, _ = cv2.findContours(clean, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             if not contours:
@@ -366,6 +369,83 @@ class UprightCubeDetector(OrangeCubeDetector):
             return None
         _, self.diagnostics['fit'], rect = min(fits, key=lambda x: x[0])
         return rect
+
+    def detect_side(self, frame, mask, exclude, top_z, height):
+        """真机插入。深度只验证局部高度及分离侧壁，XY 由 RGB 射线与物理顶面求交。"""
+        import cv2
+
+        def reject(reason, detail):
+            stats.update(reason=reason, detail=detail)
+            return None
+
+        component = self._largest_component(mask)
+        self.diagnostics = stats = dict(hsv_px=cv2.countNonZero(mask), component_px=cv2.countNonZero(self.mask))
+        if component is None:
+            return reject('HSV 连通域不足', f"最大连通域 {stats['component_px']}/{self.minimum_pixels} px")
+        v, u, centroid = component
+        valid = np.isfinite(frame.depth_m) & (frame.depth_m > .02) & (frame.depth_m < 3.)
+        stats['depth_px'] = int(valid[v, u].sum())
+        # 离 HSV 边缘较远的区域用于测高，避免边缘混合深度和同色侧壁。
+        dist = cv2.distanceTransform(self.mask, cv2.DIST_L2, 5)
+        core = dist >= .5 * dist.max()
+        if np.count_nonzero(core & valid) < .5 * np.count_nonzero(core):
+            return reject('有效深度不足', f"{stats['depth_px']}/{len(u)} px 有深度，中心区缺测过半")
+        # 在随目标图像尺寸变化的环带内取裸桌面中位数，排除两侧块，不拟合或更新运动桌高。
+        radius = np.sqrt(len(u))
+        y, x = np.ogrid[:mask.shape[0], :mask.shape[1]]
+        r2 = (x - centroid[0])**2 + (y - centroid[1])**2
+        ring = (r2 >= (.85 * radius)**2) & (r2 <= (1.3 * radius)**2) & (exclude == 0)
+        ry, rx = np.nonzero(ring & valid)
+        if len(rx) < max(self.minimum_pixels, .5 * np.count_nonzero(ring)):
+            return reject('局部桌面缺测', f'邻域有效深度 {len(rx)} px')
+        desk = backproject(frame, np.c_[rx, ry])[:, 2]
+        table = np.median(desk)
+        uv = np.c_[u, v][valid[v, u]]
+        z = backproject(frame, uv)[:, 2]
+        interior = z[core[uv[:, 1], uv[:, 0]]]
+        measured = np.median(interior)
+        scatter = max(np.median(abs(desk - table)), np.median(abs(interior - measured)))
+        stats.update(table_z_mm=float(table * 1000), top_z_mm=float(measured * 1000),
+                     height_mm=float((measured - table) * 1000), mad_mm=float(scatter * 1000))
+        if scatter > .006:
+            return reject('局部深度离散过大', f'桌面或块中心 MAD {scatter*1000:.1f} mm')
+        tolerance = np.clip(3 * scatter, .006, .008)
+        if abs(measured - table - height) > tolerance:
+            return reject('相对顶面高度不符', f'实测 {(measured-table)*1000:.1f} mm，预期 '
+                          f'{height*1000:g} ±{tolerance*1000:.1f} mm')
+
+        # 深度边缘有混合像素。用可靠顶面亮度排除暗侧壁，仅用邻近且有深度支持的高光补全轮廓。
+        surface = uv[abs(z - measured) <= np.clip(3 * scatter, .0015, .008)]
+        stats['top_px'] = len(surface)
+        value = frame.rgb.max(axis=2)
+        brightness = np.median(value[surface[:, 1], surface[:, 0]])
+        color = self.mask.copy()
+        color[value < .9 * brightness] = 0
+        near = cv2.dilate(self.mask, np.ones((2 * int(radius / 4) + 1,) * 2, np.uint8))
+        hy, hx = np.nonzero((near != 0) & (exclude == 0) & valid & (value >= brightness))
+        if len(hx):
+            # 只补局部亮斑，边缘混合深度必须仍落在靠近顶面的上三分之一。
+            highlight = abs(backproject(frame, np.c_[hx, hy])[:, 2] - measured) <= height / 3
+            color[hy[highlight], hx[highlight]] = 255
+        color = cv2.morphologyEx(color, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        rect = self._insertion_rectangle(frame, surface, top_z, color)
+        if rect is None:
+            return reject('轮廓尺寸或填充不符', self._rectangle_detail())
+        xy, _, angle = rect
+        center = np.r_[xy, measured - height / 2]
+        return CubeMeasurement(center, np.array([0., 0., 1.]), stats[stats['fit']]['fill'],
+                               len(surface), centroid, frame.timestamp, float(np.deg2rad(angle)))
+
+    def _rectangle_detail(self):
+        dimensions = []
+        for key, label in (('top', '顶面'), ('color', '色块')):
+            if key in self.diagnostics:
+                w, h = self.diagnostics[key]['size_mm']
+                dimensions.append(f"{label} {w:g}×{h:g} mm，填充 {self.diagnostics[key]['fill']:.0%}")
+        if not dimensions:
+            return '清理后无可投影的连通轮廓'
+        dimensions.append(f'要求 {self.edge_m*1000:g} mm ±10%，填充至少 80%')
+        return '，'.join(dimensions)
 
     def detect(self, frame, *, top_z_bounds_m=None, height_m=None):
         import cv2
@@ -422,15 +502,9 @@ class UprightCubeDetector(OrangeCubeDetector):
             surface = uv[points[:, 2] >= np.median(heights) - band / 2]
             rect = self._insertion_rectangle(frame, surface, np.mean(top_z_bounds_m))
             if rect is None:
-                dimensions = []
-                for key, label in (('top', '顶面'), ('color', '色块')):
-                    if key in stats:
-                        w, h = stats[key]['size_mm']
-                        dimensions.append(f"{label} {w:g}×{h:g} mm，填充 {stats[key]['fill']:.0%}")
-                if not dimensions:
+                if not ('top' in stats or 'color' in stats):
                     return reject('无法提取顶面轮廓', '清理后无可投影的连通轮廓')
-                dimensions.append(f'要求 {self.edge_m*1000:g} mm ±10%，填充至少 80%')
-                return reject('轮廓尺寸或填充不符', '，'.join(dimensions))
+                return reject('轮廓尺寸或填充不符', self._rectangle_detail())
             xy, sides, angle_deg = rect
         else:
             xy, sides, angle_deg = cv2.minAreaRect(top[:, :2].astype(np.float32))

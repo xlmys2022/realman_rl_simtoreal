@@ -33,7 +33,7 @@ from .simulation import (
     load_model,
     require,
 )
-from .vision import UprightCubeDetector, cube_outline_yaw, load_calibration
+from .vision import UprightCubeDetector, cube_outline_yaw, load_calibration, orange_mask
 
 CENTER = (0.35, 0.0)
 TABLE = 0.75
@@ -555,12 +555,19 @@ def sample_conditions(rng, difficulty):
 SIDE_HSV = (((18, 62, 112), (34, 255, 255)), ((99, 150, 108), (120, 255, 255)))
 
 
-def locate_sides(frame, edge, top_z, ranges=SIDE_HSV, *, outline=False, height=None, diagnostics=None):
+def locate_sides(frame, edge, top_z, ranges=SIDE_HSV, *, outline=False, height=None, diagnostics=None,
+                 local_table=False):
     """缺测的侧块单独返回 None。可按颜色顺序收集原始 HSV 掩膜和筛选结果。"""
     result = []
-    for low, high in ranges:
+    if local_table:
+        masks = [orange_mask(frame.rgb, low, high) for low, high in ranges]
+        exclude = np.bitwise_or.reduce(masks)
+    for index, (low, high) in enumerate(ranges):
         detector = UprightCubeDetector(edge_m=edge, hsv_low=low, hsv_high=high, minimum_pixels=100)
-        found = detector.detect(frame, top_z_bounds_m=(top_z - 0.004, top_z + 0.004), height_m=height)
+        if local_table:
+            found = detector.detect_side(frame, masks[index], exclude, top_z, height)
+        else:
+            found = detector.detect(frame, top_z_bounds_m=(top_z - 0.004, top_z + 0.004), height_m=height)
         stats = detector.diagnostics
         if diagnostics is not None:
             diagnostics.append((detector.hsv_mask, stats))
@@ -568,11 +575,11 @@ def locate_sides(frame, edge, top_z, ranges=SIDE_HSV, *, outline=False, height=N
         if found is None:
             result.append(None)
             continue
-        if found.pixels < 500:
+        if not local_table and found.pixels < 500:
             stats.update(reason='顶面像素不足', detail=f'{found.pixels}/500 px')
             result.append(None)
             continue
-        if found.confidence < 0.97:
+        if not local_table and found.confidence < 0.97:
             stats.update(reason='顶面置信度不足', detail=f'{found.confidence:.3f}/0.97')
             result.append(None)
             continue
