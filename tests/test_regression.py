@@ -37,7 +37,11 @@ class Regression(unittest.TestCase):
         from realman_rl_simtoreal.preflight import InsertionSite
 
         cfg = contract(InsertionConfig(**settings('insertion')['environment']))
-        g = InsertionSite().geometry
+        site = InsertionSite()
+        g = site.geometry
+        self.assertEqual(cfg['area_half_m'], [.065, .030])
+        self.assertEqual(cfg['boundary_reserve_m'], site.servo['boundary_reserve_m'])
+        self.assertEqual(cfg['max_push_m'], site.servo['max_push_m'])
         np.testing.assert_allclose(cfg['peg_m'], g.peg)
         np.testing.assert_allclose(cfg['side_m'], 2 * g.side_half)
         np.testing.assert_allclose(cfg['tip_tcp_m'], g.tip_tcp)

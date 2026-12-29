@@ -17,7 +17,10 @@ from .hardware.arm import MotionSnapshot, require_grip_plus
 from .hardware.gripper import JAW_IDLE_MODES, RealManGripper, load_gripper_calibration
 from .hardware.safety import GripperLimits, GripperOpeningLimits, MotionLimits, MotionSafetyError, WorkcellCollision
 from .lift import make_visual_tracker
-from .insertion import AREA_HALF, DOWN, InsertionGeometry, SlotEstimate, TaskFrame, boundary_margin, locate_sides, slot
+from .insertion import (
+    AREA_HALF, BOUNDARY_RESERVE, MAX_PUSH, DOWN, InsertionGeometry, SlotEstimate, TaskFrame,
+    boundary_margin, locate_sides, slot,
+)
 from .vision import CalibrationError, RealCubeLocalizer, load_calibration
 
 GRASP_STAGES = ("open", "align", "pregrasp", "descend", "close", "lift")
@@ -809,7 +812,8 @@ class InsertionSite:
                 or not self.motion.max_path_error_m <= s['approach_lead_m'] <= self.clearance
                 or not 0 < f['filter_alpha_50ms'] <= 1 or not 0 < f['onset_n'] < f['edge_n'] <= f['trim_n'] < f['relief_n']
                 or not 0 < f['lateral_n'] < f['stuck_n']
-                or not self.tolerance <= s['boundary_reserve_m'] < min(AREA_HALF)):
+                or not max(BOUNDARY_RESERVE, self.tolerance) <= s['boundary_reserve_m'] < min(AREA_HALF)
+                or s['max_push_m'] > MAX_PUSH):
             raise ValueError('插入周期、速度、边界或力参数无效')
         self.max_force_drop_g = self.grip.get('max_force_drop_g', 100)
         for value in (s['max_angular_lag_deg'], s['joint_speed_deg_s'], s['max_push_m'], self.max_force_drop_g,
@@ -855,6 +859,10 @@ class InsertionSite:
         return width
 
 
+class UnstableObservation(MotionSafetyError):
+    """可在原观察位重采的帧数或一致性问题。"""
+
+
 def fuse_sides(site, detections, *, seen=None, failures=()):
     """只融合双侧同时有效的观测。90° 周期角差在中心连线附近展开。"""
     if len(detections) < 8:
@@ -864,7 +872,7 @@ def fuse_sides(site, detections, *, seen=None, failures=()):
                 reason, count = Counter(r['reason'] for r in rows).most_common(1)[0]
                 example = next(r['detail'] for r in rows if r['reason'] == reason)
                 detail += f' · {label} {count} 帧{reason}（例：{example}）'
-        raise MotionSafetyError(f'双侧块有效观测不足 8 帧，收到 {len(detections)} 帧{detail}')
+        raise UnstableObservation(f'双侧块有效观测不足 8 帧，收到 {len(detections)} 帧{detail}')
     xyz = np.array([[p for p, _, _ in row] for row in detections])
     yaw = np.array([[a for _, a, _ in row] for row in detections])
     scores = np.array([[c for _, _, c in row] for row in detections])
@@ -879,9 +887,9 @@ def fuse_sides(site, detections, *, seen=None, failures=()):
     aligned = np.rad2deg(angular) <= site.vision['max_yaw_spread_deg']
     use = (stable & aligned).all(axis=1)
     if use.sum() < 8:
-        raise MotionSafetyError(f"双侧块位置或方向离散过大，稳定 {use.sum()}/{len(xyz)} 帧 · "
-                                f"位置偏差超过 {site.vision['max_spread_m'] * 1000:g} mm 共 {(~stable.all(axis=1)).sum()} 帧，"
-                                f"方向偏差超过 {site.vision['max_yaw_spread_deg']:g}° 共 {(~aligned.all(axis=1)).sum()} 帧")
+        raise UnstableObservation(f"双侧块位置或方向离散过大，稳定 {use.sum()}/{len(xyz)} 帧 · "
+                                  f"位置偏差超过 {site.vision['max_spread_m'] * 1000:g} mm 共 {(~stable.all(axis=1)).sum()} 帧，"
+                                  f"方向偏差超过 {site.vision['max_yaw_spread_deg']:g}° 共 {(~aligned.all(axis=1)).sum()} 帧")
     centers = np.median(xyz[use], axis=0)
     angles = np.angle(np.mean(np.exp(4j * yaw[use]), axis=0)) / 4
     g = site.geometry

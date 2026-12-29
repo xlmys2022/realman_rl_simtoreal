@@ -37,7 +37,9 @@ from .vision import UprightCubeDetector, cube_outline_yaw, load_calibration, ora
 
 CENTER = (0.35, 0.0)
 TABLE = 0.75
-AREA_HALF = (0.060, 0.025)
+AREA_HALF = (0.065, 0.030)
+BOUNDARY_RESERVE = 0.0005
+MAX_PUSH = 0.010
 BLOCK = (0.044, 0.044, 0.041)
 PEG = (0.0205, 0.044, 0.075)
 DENSITY = 1140.0  # 实心尼龙名义值，未称重
@@ -66,7 +68,7 @@ class InsertionGeometry:
 
 @dataclass(frozen=True)
 class ContactSettings:
-    lateral_n: float = 0.045
+    lateral_n: float = 0.30
     onset_n: float = 0.35
     edge_n: float = 0.8
     trim_n: float = 1.0
@@ -77,6 +79,9 @@ class ContactSettings:
     period_s: float = 0.05
     push_step_m: float = 0.00045
     axial_step_m: float = 0.002
+    boundary_reserve_m: float = BOUNDARY_RESERVE
+    max_push_m: float = MAX_PUSH
+    light_push_n: float = 0.05
 
 
 @dataclass(frozen=True)
@@ -433,7 +438,7 @@ def sample_sides(rng, level):
             x, y, yaw = rng.uniform(-1.0, 1.0, 3) * (dx * 0.001, dy * 0.001, np.deg2rad(degrees))
             x += sign * SPACING / 2
             extent = BLOCK[0] / 2 * (abs(np.cos(yaw)) + abs(np.sin(yaw)))
-            if abs(x) + extent <= AREA_HALF[0] and abs(y) + extent <= AREA_HALF[1]:
+            if min(AREA_HALF[0] - abs(x), AREA_HALF[1] - abs(y)) - extent >= BOUNDARY_RESERVE:
                 poses[i] = CENTER[0] + x, CENTER[1] + y, yaw
                 break
     return poses
@@ -456,10 +461,14 @@ def matrices(quat):
     return np.stack(entries, axis=-1).reshape(quat.shape[:-1] + (3, 3))
 
 
-def boundary_margin(positions, rotations, geometry=InsertionGeometry()):
+def side_margins(positions, rotations, geometry=InsertionGeometry()):
     # 盒子在各轴的投影半径等于三个半边的绝对投影之和，等价于检查全部八个顶点。
     radii = np.abs(rotations[..., :2, :]) @ geometry.side_half
-    return (AREA_HALF - np.abs(positions[..., :2] - geometry.center) - radii).min(axis=(-2, -1))
+    return (AREA_HALF - np.abs(positions[..., :2] - geometry.center) - radii).min(axis=-1)
+
+
+def boundary_margin(positions, rotations, geometry=InsertionGeometry()):
+    return side_margins(positions, rotations, geometry).min(axis=-1)
 
 
 def slot(centers, rotations, edge=BLOCK[0], *, height=None):
@@ -502,7 +511,7 @@ def physical_status(poses, velocities, gripped):
         & overlap
         & gripped
         & stable
-        & (margin >= 0)
+        & (margin >= BOUNDARY_RESERVE)
         & (peg[:, 2, 2] >= np.cos(np.deg2rad(5.0)))
         & (highest <= BOTTOM_BAND)
         & (lowest >= -SUPPORT_PENETRATION)
@@ -642,20 +651,41 @@ class SlotEstimate:
         self.rotations[self.visible] = rotations[self.visible]
 
     def propagate(self, before, current, guide):
-        """受侧向载荷且贴近入口时，用实际运动与接触边的交集估计推拨行程。"""
+        """只累计实测外移与已越过内壁的行程交集。弱信号需连续、同号。"""
         self.visible[:] = False
-        if not guide.push or guide.retract or current.guide_height > 0.0415:
-            return
+        window = guide.push_window
+        guide.push_mean_n = None
         sign = guide.direction
         i = int(sign > 0)
-        dx = sign * ((current.tip - before.tip) @ before.axis)
-        if dx <= 0 or abs(current.wrench[0]) < guide.settings.lateral_n:
-            return
-        # 倾斜底边到达侧壁后才累计，避免将接触前的空行程计为推拨。
-        travel = sign * ((current.tip - before.center) @ before.axis) + current.geometry.peg[0] / 2 - before.gap / 2
-        motion = np.clip(travel, 0.0, dx)
-        self.centers[i] += sign * before.axis * motion
+        axis = before.axis
+        dx = sign * ((current.tip - before.tip) @ axis)
+        travel = current.contact_travel(sign)
+        if not guide.push or guide.retract or dx <= 0 or travel <= 0:
+            window.clear()
+            return 0.
+        # 合力保护和触底判据不使用轻载阈值。受力符号尚未标定，只检查短窗内一致性。
+        force = current.push_force
+        if window and window[-1][0] * force <= 0:
+            window.clear()
+        if abs(force) >= guide.settings.lateral_n:
+            window.clear()
+        else:
+            window.append((force, dx))
+            if len(window) < window.maxlen:
+                return 0.
+            loads, steps = np.array(window).T
+            threshold = guide.settings.light_push_n
+            guide.push_mean_n = float(loads.mean())
+            if abs(guide.push_mean_n) < threshold or min(abs(loads)) < threshold / 2:
+                return 0.
+            dx = steps.sum()
+            # 确认后逐帧滑动，保留力证据。已计入的行程不能再次累计。
+            window.clear()
+            window.extend((f, 0.) for f in loads[1:])
+        motion = min(travel, dx)
+        self.centers[i] += sign * axis * motion
         self.confidence[i] *= np.exp(-motion / 0.006)
+        return float(motion)
 
 
 class ContactGuide:
@@ -663,8 +693,7 @@ class ContactGuide:
 
     @staticmethod
     def margins(s):
-        radii = np.abs(s.rotations[:, :2]) @ s.geometry.side_half
-        return (AREA_HALF - np.abs(s.centers[:, :2] - s.geometry.center) - radii).min(axis=1)
+        return side_margins(s.centers, s.rotations, s.geometry)
 
     @classmethod
     def start(cls, s, settings=ContactSettings()):
@@ -672,11 +701,15 @@ class ContactGuide:
         travel = max(0.0, 0.0215 - s.guide_gap)
         end = s.centers[:, :2] - s.geometry.center + np.outer([-travel, travel], s.axis[:2])
         aligned_radius = s.geometry.edge / 2 * np.abs(s.axis).sum()
-        projected = AREA_HALF - np.abs(end) - np.maximum(radii, aligned_radius)
-        return cls(projected, cls.margins(s), radii[:, 1] - aligned_radius, settings)
+        projected = AREA_HALF - np.abs(end) - np.maximum(radii, aligned_radius) - settings.boundary_reserve_m
+        margins = np.minimum(cls.margins(s) - settings.boundary_reserve_m, settings.max_push_m)
+        return cls(projected, margins, radii[:, 1] - aligned_radius, settings, s.centers)
 
-    def __init__(self, projected, margins, yaw_relief, settings=ContactSettings()):
+    def __init__(self, projected, margins, yaw_relief, settings, centers):
         self.settings = settings
+        self.initial_centers = centers.copy()
+        self.push_window = deque(maxlen=round(0.3 / settings.period_s))
+        self.push_mean_n = None
         # 优先拨向剩余空间大的侧块，兼顾旋转时短边越界的风险。
         score = projected.min(axis=1) + 0.15 * projected[:, 0] + 0.5 * margins
         self.direction = 1 if score[1] >= score[0] else -1
@@ -723,13 +756,15 @@ class ContactGuide:
         self.last_height = h
         self.blocked_steps = self.blocked_steps + ticks if blocked else max(0, self.blocked_steps - ticks)
         i = int(self.direction > 0)
+        remaining = c.max_push_m - np.linalg.norm(s.centers - self.initial_centers, axis=1)
+        margins = np.minimum(margins - c.boundary_reserve_m, remaining)
         closing = self.last_margin[i] - margins[i]
         self.last_margin = margins
         risk = self.push and margins[i] < 0.0011 and closing > 0.00008 * travel_ticks
         # 较大的横向阻力却没有相应的开口增长，继续硬推易引起指间滑移。
         if self.last_gap is None:
             self.initial_gap = self.last_gap = s.gap
-        stuck = (s.gap - self.initial_gap > 0.0005 and abs(s.wrench[0]) > c.stuck_n
+        stuck = (s.gap - self.initial_gap > 0.0005 and abs(s.push_force) > c.stuck_n
                  and s.gap - self.last_gap < 0.00012 * travel_ticks)
         self.stuck_steps = self.stuck_steps + ticks if stuck and self.push else 0
         self.last_gap = s.gap
@@ -758,6 +793,7 @@ class ContactGuide:
             if h < 0.0422:
                 return np.array([0.0, 0.0, 0.001, 0.0, 0.0, 0.0])
             self.direction *= -1
+            self.push_window.clear()
             self.retract = False
         # 仿真测点是腕部。真机在测点已知时预先变换到底面中心，未知时禁用力矩微调。
         if c.moment_arm_m is not None and not c.magnitude_only:
@@ -976,9 +1012,21 @@ class Sensors:
         self.center, self.axis, self.gap, self.yaw = slot(
             self.centers, self.rotations, self.geometry.edge, height=self.geometry.height
         )
+        # tool 将工具轴转入 Task（仿真为世界系）。rotation 是物块姿态，不能用于变换力。
+        self.push_force = float(self.axis @ self.tool @ self.wrench[:3])
         # 入口控制律沿用 40 mm 高、20 mm 宽的基准，实际深度和间隙始终保留实测值。
         self.guide_height = self.tip[2] - (self.geometry.height - 0.040)
         self.guide_gap = self.gap - (self.geometry.peg[0] - 0.020)
+
+    def contact_travel(self, sign):
+        """当前倾斜底边超出该侧内壁的距离。间隙已包含侧块偏航投影。"""
+        g = self.geometry
+        edge = self.tip + sign * g.peg[0] / 2 * self.rotation[:, 0]
+        tangent = np.array([-self.axis[1], self.axis[0], 0.])
+        offset = edge - self.centers[int(sign > 0)]
+        if edge[2] > g.height or abs(offset @ tangent) >= (g.edge + g.peg[1]) / 2:
+            return 0.
+        return max(0., sign * ((edge - self.center) @ self.axis) - self.gap / 2)
 
     @cached_property
     def base(self):
@@ -1181,8 +1229,11 @@ class InsertionEnv(gym.Env):
         )
         self.lost = len(valid) - 1 - contacts[-1] if contacts.size else longest
         reason = r.failure
-        if margin.min() < 0:
+        # 真值只用于逐物理步验收，不反馈给估计器或引导器。
+        if margin.min() < BOUNDARY_RESERVE:
             reason = 'out_of_bounds'
+        elif np.linalg.norm(r.poses[:, 1:, :2] - self.initial[:, :2], axis=-1).max() > MAX_PUSH:
+            reason = 'push_limit'
         elif (
             longest >= round(0.1 / r.dt)
             or np.linalg.norm(r.data.qpos[12:15] - self.sensors.tcp - self.sensors.tool @ self._grasp) > 0.004
@@ -1217,7 +1268,8 @@ class InsertionEnv(gym.Env):
 def contract(config):
     return dict(
         task='insertion_v4',
-        guide='contact_travel_v3',
+        guide='contact_travel_v4',
+        area_half_m=list(AREA_HALF), boundary_reserve_m=BOUNDARY_RESERVE, max_push_m=MAX_PUSH,
         fields=[list(f) for f in fields(config.history_steps)],
         frame=[list(f) for f in FRAME_FIELDS],
         history_steps=config.history_steps,

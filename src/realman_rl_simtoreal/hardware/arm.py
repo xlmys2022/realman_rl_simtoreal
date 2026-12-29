@@ -240,6 +240,7 @@ class RealManArm:
         self._confirm = confirm
         self._lock = self._connection.lock
         self._faulted = False
+        self._paused = False
         self._mdh = None
         self.identity = None
 
@@ -387,8 +388,8 @@ class RealManArm:
             self._connection.command('rm_movep_canfd', pose.tolist(), False, 0, 0)
 
     def require_motion_enabled(self):
-        if not self._motion_enabled or self._faulted:
-            raise MotionSafetyError("运动已禁用或当前连接已因运动异常锁定")
+        if not self._motion_enabled or self._faulted or self._paused:
+            raise MotionSafetyError("运动已禁用、暂停或当前连接已因运动异常锁定")
 
     def _confirm_motion(self, action, details):
         if not callable(self._confirm) or self._confirm(action, details) is not True:
@@ -491,13 +492,26 @@ class RealManArm:
             self.require_motion_enabled()
             self._connection.command("rm_movel", pose.tolist(), speed_pct, 0, 0, 0)
 
-    def stop_motion(self):
-        """请求停止当前轨迹，并锁定本会话的后续运动。"""
+    def stop_motion(self, *, pause=False):
+        """默认永久锁定本会话。只有插入任务主动暂停时允许复核后发起新运动。"""
         with self._lock:
             if not self._motion_enabled or not self._connection.connected:
                 raise MotionSafetyError("轨迹停止需要已启用运动的连接")
-            self._faulted = True
-            self._connection.command("rm_set_arm_stop")
+            self._paused = pause and self._connection.pose_stream
+            if not self._paused:
+                self._faulted = True
+            try:
+                self._connection.command("rm_set_arm_stop")
+            except BaseException:
+                self._faulted = True
+                raise
+
+    def _resume_pose_stream(self):
+        with self._lock:
+            if (not self._paused or self._faulted or not self._motion_enabled
+                    or not self._connection.connected or self._connection.event_failure):
+                raise MotionSafetyError("当前透传会话不可恢复")
+            self._paused = False
 
     def _stop_after_motion_error(self, error):
         try:

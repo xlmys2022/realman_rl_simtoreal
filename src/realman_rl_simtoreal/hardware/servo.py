@@ -920,6 +920,14 @@ class ToolForce:
         self.bias = np.median(samples, axis=0)
         self.filtered[:] = 0
         self.tare_offset = np.zeros(6) if entry_tool is None else self.offset(entry_tool)
+        if entry_tool is not None:
+            # 与五姿态报告使用相同的滤波，入口无接触时测本回合横向噪声。
+            residual = np.asarray(samples)[:, 0] - self.bias[0]
+            value = 0.
+            for i, x in enumerate(residual):
+                value += self.alpha * (x - value)
+                residual[i] = value
+            self.entry_lateral_p99 = float(np.percentile(abs(residual), 99))
 
     def offset(self, tool):
         pitch = np.rad2deg(task_pitch(tool))
@@ -959,6 +967,10 @@ class PoseSample:
     force_window: tuple
 
 
+class TravelTimeout(HardwareTimeout):
+    """仅表示接近段进展或到位等待超时，不用于通信故障。"""
+
+
 class PoseStream:
     """持物透传和测力共用的单句柄循环。只读夹爪，任何发送异常均不重试。"""
 
@@ -969,23 +981,31 @@ class PoseStream:
         self.gripper = RealManGripper(arm)
         self.initial_jaw = initial_jaw
         self.travel_axis = None  # 仅对预检过的定姿直线分别限制沿程滞后和横向偏差
-        self.monitor = MotionSpeedMonitor(site.servo['contact_speed_m_s'], site.servo['joint_speed_deg_s'])
         self.snapshot = snap = guard.snapshot
+        self.attempted = self.confirmed = self.fresh = False
+        self.stop_requested = False
+        self.force = ToolForce(site)
+        self.contact = False
+        self.frames = None
+        self._reset_clock()
+        self._set_reference(snap)
+
+    def _reset_clock(self):
+        limits = self.site.servo
+        self.monitor = MotionSpeedMonitor(limits['contact_speed_m_s'], limits['joint_speed_deg_s'])
+        self.last = self.next_read = self.overrun_start = None
+        self.recent = deque(maxlen=1 + int(np.ceil(0.15 / self.period)))
+        self.next_collision = 0.
+        self.fresh = False
+        self.last_sent = None
+        self.last_force_change = None
+
+    def _set_reference(self, snap):
         self.reference, self.orientation = snap.tcp.copy(), snap.rotation.copy()
         self.qref = np.deg2rad(snap.state.joint_deg)
         self.quat = np.empty(4)
         mujoco.mju_mat2Quat(self.quat, self.orientation.flatten())
-        self.last = self.next_read = None
-        self.overrun_start = None
-        self.recent = deque(maxlen=1 + int(np.ceil(0.15 / self.period)))
-        self.next_collision = 0.
-        self.attempted = self.confirmed = self.fresh = False
-        self.stop_requested = False
         self.step = np.zeros(6)
-        self.force = ToolForce(site)
-        self.contact = False
-        self.last_sent = None
-        self.last_force_change = None
 
     def __enter__(self):
         return self
@@ -1008,18 +1028,18 @@ class PoseStream:
                 self.log.record('stop_unconfirmed', error=str(stop_error), original_error=str(exc))
                 raise MotionSafetyError(f'止停未确认，请立即使用现场急停 · {stop_error} · {exc}') from stop_error
 
-    def request_stop(self):
+    def request_stop(self, *, pause=False):
         """停止下发，保留读回、过载检查和退出时的独立停稳确认。"""
-        if self.stop_requested:
+        if self.stop_requested and (pause or not self.arm._paused):
             return
+        self.confirmed = self.fresh = False
         start = monotonic()
         try:
-            self.arm.stop_motion()
+            self.arm.stop_motion(pause=pause)
         except BaseException as error:
             self.log.record('stop_request_failed', latency_s=monotonic() - start, error=str(error))
             raise
         self.stop_requested = True
-        self.confirmed = False
         # SDK 返回成功仅表示请求成功，机械臂是否停下由独立回读判断。
         self.log.record('stop_ack', latency_s=monotonic() - start)
 
@@ -1027,7 +1047,7 @@ class PoseStream:
         # 初始读数在人工确认前固定，避免逐帧更新基准掩盖缓慢滑移。
         return self.site.jaw_width(jaw, self.initial_jaw.opening_raw, self.initial_jaw.force_g)
 
-    def verify_stop(self):
+    def verify_stop(self, *, pause=False):
         start = monotonic()
         timeout = 1.5
         deadline = start + timeout
@@ -1037,9 +1057,16 @@ class PoseStream:
         while monotonic() < deadline:
             state = self.arm.read_state()
             jaw = self.gripper.read_state()
-            self._jaw_width(jaw)
+            width = self._jaw_width(jaw)
             if any(state.error_codes):
                 raise MotionSafetyError(f'止停时控制器报错 {state.error_codes}')
+            if pause:
+                self.guard.update(width)
+                _, tool = self.guard.check(np.deg2rad(state.joint_deg), contact=self.contact, feedback=True)
+                external = self.arm.read_force()[0]['tool_zero_force_data']
+                self._check_load(external, *self.force.update(tool, external, compensate=self.contact))
+                if self.arm._connection.event_failure:
+                    raise MotionSafetyError('止停时收到透传失败事件')
             change = None if anchor is None else float(abs(state.joint_deg - anchor.joint_deg).max())
             # 查询时间戳取收发中点，另检查回包实到时间，避免将通信空窗计入连续静止。
             now = monotonic()
@@ -1056,7 +1083,7 @@ class PoseStream:
                 raise HardwareTimeout(f'{timeout:g} 秒内未确认止停 · 回读超时')
             if quiet >= 0.15 and trajectory == 0:
                 self.log.record('stop_confirmed', joint_deg=state.joint_deg.tolist())
-                return
+                return state
             sleep(0.02)
         reason = f'轨迹状态仍为 {trajectory}' if trajectory is not None else f'连续静止仅 {quiet:.3f}/0.15 秒'
         raise HardwareTimeout(f'{timeout:g} 秒内未确认止停 · {reason}')
@@ -1071,16 +1098,60 @@ class PoseStream:
                                                                  self.site.motion.workspace_max_m],
                                              max_speed_m_s=self.site.motion.max_linear_speed_m_s,
                                              angular_speed_deg_s=self.site.servo['angular_speed_deg_s']))
-        require_grip_plus(self.arm)
+        self.arm.require_same_start(self.snapshot, self._checked_snapshot())
+        self.arm._connection.set_receive_timeout(min(self.arm.timeout_ms, round(1000 * self.period)))
+        self.confirmed = True
+
+    def _checked_snapshot(self):
+        frames = require_grip_plus(self.arm)
+        if self.frames is not None and frames != self.frames:
+            raise MotionSafetyError('暂停期间工具、负载或工作坐标系变化')
+        self.frames = frames
         live = self.arm.motion_snapshot()
-        self.arm.require_same_start(self.snapshot, live)
         if (live.collision_stage != self.snapshot.collision_stage
                 or not np.array_equal(live.joint_low, self.snapshot.joint_low)
                 or not np.array_equal(live.joint_high, self.snapshot.joint_high)):
             raise MotionSafetyError('现场确认期间控制器保护条件变化')
         self._jaw_width(self.gripper.read_state())
-        self.arm._connection.set_receive_timeout(min(self.arm.timeout_ms, round(1000 * self.period)))
-        self.confirmed = True
+        return live
+
+    def pause(self, reason):
+        """停止透传并独立验停。已有的近桌止停始终维持只读。"""
+        self.log.record('pause_requested', reason=reason)
+        try:
+            self.request_stop(pause=True)
+            stopped = self.verify_stop(pause=True)
+        except BaseException as error:
+            # 禁止退出时再次验停覆盖第一次失败，当前连接保持锁定。
+            self.arm._faulted = True
+            self.attempted = False
+            self.log.record('stop_unconfirmed', error=str(error), original_error=reason)
+            raise MotionSafetyError(f'止停未确认，请立即使用现场急停 · {error} · {reason}') from error
+        self._reset_clock()
+        return stopped
+
+    def read_paused(self, stopped):
+        sample = self.read()
+        if (not self.fresh or self.arm.read_trajectory() != 0
+                or abs(sample.state.joint_deg - stopped.joint_deg).max() > 0.015):
+            raise MotionSafetyError('暂停期间反馈异常或机械臂未保持静止')
+        return sample
+
+    def resume(self, stopped, *, target=None, read_only=False):
+        live = self._checked_snapshot()
+        if abs(live.state.joint_deg - stopped.joint_deg).max() > 0.015:
+            raise MotionSafetyError('人工确认期间停点变化')
+        if target is not None:
+            self.guard.preview([target], start=np.deg2rad(live.state.joint_deg))
+        self._reset_clock()
+        sample = self.read_paused(stopped)
+        self._set_reference(sample)
+        self.travel_axis = None
+        self.fresh = False
+        if not read_only:
+            self.arm._resume_pose_stream()
+            self.stop_requested = False
+            self.confirmed = True
 
     def read(self):
         """迟到一拍仍交给上层检查近桌等保护，只有 fresh 的回读可用于发令。"""
@@ -1157,12 +1228,7 @@ class PoseStream:
                         tcp_base_m=tcp.tolist(), tool_base=tool.tolist(), joint_deg=state.joint_deg.tolist(),
                         channels={k:v.tolist() for k,v in channels.items()}, corrected_tool=raw.tolist(),
                         filtered_tool=filtered.tolist())
-        limits = self.site.force
-        for value in (external - self.force.bias, raw, filtered):
-            force, torque = np.linalg.norm(value[:3]), np.linalg.norm(value[3:])
-            if force >= limits['max_force_n'] or torque >= limits['max_torque_nm']:
-                raise MotionSafetyError(f"持物外力或力矩超限 · {force:.2f}/{limits['max_force_n']:g} N，"
-                                        f"{torque:.3f}/{limits['max_torque_nm']:g} N·m")
+        self._check_load(external, raw, filtered)
         # 只容忍一次完整且通过保护的迟到回读。下一拍立即重新采集，绝不补发旧目标。
         if self.overrun_start is not None:
             span = monotonic() - self.overrun_start
@@ -1179,6 +1245,14 @@ class PoseStream:
             return sample
         self.fresh = True
         return sample
+
+    def _check_load(self, external, raw, filtered):
+        limits = self.site.force
+        for value in (external - self.force.bias, raw, filtered):
+            force, torque = np.linalg.norm(value[:3]), np.linalg.norm(value[3:])
+            if force >= limits['max_force_n'] or torque >= limits['max_torque_nm']:
+                raise MotionSafetyError(f"持物外力或力矩超限 · {force:.2f}/{limits['max_force_n']:g} N，"
+                                        f"{torque:.3f}/{limits['max_torque_nm']:g} N·m")
 
     def check_lag(self, p, r, target, tool):
         delta = target - p
@@ -1285,16 +1359,16 @@ class PoseStream:
                 if arrived is None:
                     arrived = now
                 if now - arrived > 5.:
-                    raise HardwareTimeout(f'参考已到终点，5 秒未停稳 · 位置误差 {1000*error:.2f} mm，'
-                                          f'角误差 {np.rad2deg(angle):.3f}°，静止={sample.still}')
+                    raise TravelTimeout(f'参考已到终点，5 秒未停稳 · 位置误差 {1000*error:.2f} mm，'
+                                        f'角误差 {np.rad2deg(angle):.3f}°，静止={sample.still}')
             else:
                 if error < best_distance - .0002:
                     best_distance, progress = error, now
                 if angle < best_angle - np.deg2rad(.1):
                     best_angle, progress = angle, now
                 if now - progress > 5.:
-                    raise HardwareTimeout(f'透传行程 5 秒无进展 · 指令剩余 {1000*left:.2f} mm，'
-                                          f'实测剩余 {1000*error:.2f} mm，{np.rad2deg(angle):.3f}°')
+                    raise TravelTimeout(f'透传行程 5 秒无进展 · 指令剩余 {1000*left:.2f} mm，'
+                                        f'实测剩余 {1000*error:.2f} mm，{np.rad2deg(angle):.3f}°')
                 if self.travel_axis is not None and left > .00015:
                     dp = dp * max(.18, .00015 / left)  # 距端点约 6.7 mm 起平滑减速
             tolerance = .0006 if self.travel_axis is not None else .00035
@@ -1372,7 +1446,13 @@ def force_settings(site, report):
         raise MotionSafetyError('噪声、接触判据与过载限值未分离')
     magnitude = f['contact_sign'] == 'magnitude'
     step = min(site.motion.max_step_m, site.period * site.servo['contact_cruise_m_s'])
+    # 只使用标定网格内的五个姿态。旧报告缺少噪声统计时只启用原强接触分支。
+    noise = [p['filtered_p99'][0] for p in report.get('poses', [])
+             if p.get('angle_deg') in report['pitch_grid_deg'] and p.get('filtered_p99')]
+    light = max(ContactSettings.light_push_n, max(noise)) if len(noise) == 5 and np.isfinite(noise).all() else lateral
     return ContactSettings(lateral, f['onset_n'], f['edge_n'], f['trim_n'], f['stuck_n'], f['relief_n'],
+                           light_push_n=light, boundary_reserve_m=site.servo['boundary_reserve_m'],
+                           max_push_m=site.servo['max_push_m'],
                            magnitude_only=magnitude, period_s=site.period,
                            moment_arm_m=None if magnitude or f['measurement_origin_tcp_m'] is None else 0.,
                            push_step_m=min(0.00045, step), axial_step_m=step)

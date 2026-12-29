@@ -7,9 +7,15 @@ import numpy as np
 from realman_rl_simtoreal import settings
 from realman_rl_simtoreal.control import rotation_matrix
 from realman_rl_simtoreal.insertion import (
+    AREA_HALF,
+    BOUNDARY_RESERVE,
     CENTER,
+    ContactGuide,
+    ContactSettings,
+    DOWN,
     LEVELS,
     Sensors,
+    SlotEstimate,
     TABLE,
     TIP_OFFSET,
     boundary_margin,
@@ -33,7 +39,7 @@ class TaskTests(unittest.TestCase):
             for _ in range(100):
                 s = sample_sides(rng, level)
                 half = 0.022 * (abs(np.sin(s[:, 2])) + abs(np.cos(s[:, 2])))
-                self.assertTrue(np.all(abs(s[:, :2] - CENTER) + half[:, None] <= [0.060, 0.025]))
+                self.assertTrue(np.all(abs(s[:, :2] - CENTER) + half[:, None] + BOUNDARY_RESERVE <= AREA_HALF))
                 self.assertGreater(s[1, 0] - s[0, 0], half.sum())
                 self.assertLessEqual(max(abs(s[:, 2])), np.deg2rad(yaw))
                 self.assertLessEqual(max(abs(s[:, 1])), dy / 1000)
@@ -42,10 +48,10 @@ class TaskTests(unittest.TestCase):
     def test_boundary_uses_full_projection_even_when_tipped(self):
         centers = np.array([[0.315, 0.0, 0.7705], [0.385, 0.0, 0.7705]])
         rotations = matrices(np.array([[1.0, 0.0, 0.0, 0.0]] * 2))
-        self.assertAlmostEqual(boundary_margin(centers, rotations), 0.003)
-        centers[0, 1] = 0.0031
+        self.assertAlmostEqual(boundary_margin(centers, rotations), 0.008)
+        centers[0, 1] = 0.0081
         self.assertLess(boundary_margin(centers, rotations), 0)
-        centers[0, 1] = 0.0
+        centers[0, 1] = 0.002
         for axis in ([0.5, 0.0, 0.0], [0.0, 0.0, 0.5]):
             rotations[0] = rotation_matrix(np.array(axis))
             self.assertLess(boundary_margin(centers, rotations), 0)
@@ -56,12 +62,46 @@ class TaskTests(unittest.TestCase):
         poses[:, :, 3] = 1.0
         poses[1, 0, 1] = 0.05  # 绕过侧块
         poses[2, 0, 2] += 0.04  # 搁在顶部
-        poses[3, 1, 1] = 0.0031  # 只越界一个物理步
+        poses[3, 1, 1] = 0.0076  # 仍在外框内，但一个物理步侵入安全余量
         poses[4, 0, 0] = 0.393  # 插入块已在外侧
         margin, passed, depth = physical_status(poses, np.zeros((6, 3, 6)), np.ones(6, bool))
-        self.assertLess(margin.min(), 0.0)
+        self.assertAlmostEqual(margin.min(), 0.0004)
         np.testing.assert_array_equal(passed, [True, False, False, False, False, True])
         self.assertAlmostEqual(depth, 0.040)
+
+    def test_light_push_needs_motion_geometry_and_consistent_force(self):
+        settings = ContactSettings(period_s=.1, lateral_n=.30, light_push_n=.055)
+        for sign in (-1, 1):
+            centers = np.array([[.3175, 0., .7705], [.3825, 0., .7705]])
+            estimate = SlotEstimate.stationary(centers, np.stack([np.eye(3)] * 2), .044, [1., 1.], 0.)
+
+            def sample(x, force, z=.040):
+                p = np.array([.35 + sign * x / 1000, 0., TABLE + TIP_OFFSET + z])
+                return Sensors(p, np.array(DOWN), p, .044, np.array([force, 0., 0., 0., 0., 0.]),
+                               estimate.centers.copy(), estimate.rotations)
+
+            before = sample(-1., 0.)
+            guide = ContactGuide.start(before, settings)
+            guide.direction, guide.push = sign, True
+            for current in (sample(.1, .4), sample(.3, .4, .043), sample(.3, .4),
+                            sample(.4, .001), sample(.5, .20), sample(.6, .002),
+                            sample(.7, -.074), sample(.8, .074), sample(.9, .074)):
+                self.assertEqual(estimate.propagate(before, current, guide), 0.)
+                before = current
+            self.assertAlmostEqual(estimate.propagate(before, sample(1., .074), guide), .0003)
+            self.assertAlmostEqual(estimate.centers[int(sign > 0), 0] - centers[int(sign > 0), 0], sign * .0003)
+            self.assertAlmostEqual(estimate.propagate(sample(1., .074), sample(1.1, .074), guide), .0001)
+            guide.retract = True
+            self.assertEqual(estimate.propagate(sample(1., .4), sample(1.2, .4), guide), 0.)
+
+    def test_push_force_uses_slot_axis_not_tilted_tool_x(self):
+        tool = rotation_matrix([0., .095, 0.]) @ DOWN
+        p = np.array([.35, 0., TABLE + TIP_OFFSET + .04])
+        wrench = np.r_[tool.T @ [.074, 0., 1.], np.zeros(3)]
+        s = Sensors(p, tool, p, .044, wrench, np.array([[.317, 0., .77], [.383, 0., .77]]),
+                    np.stack([np.eye(3)] * 2))
+        self.assertAlmostEqual(s.push_force, .074)
+        self.assertNotAlmostEqual(s.wrench[0], .074)
 
     def test_bottom_contact_and_tilted_corner(self):
         poses = np.zeros((2, 3, 7))

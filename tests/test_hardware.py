@@ -1059,6 +1059,146 @@ class InsertionHardwareTests(unittest.TestCase):
     def test_approach_target_sent_but_not_reached(self):
         self.check_stalled_approach(.003, '参考已到终点')
 
+    def insertion_stream(self):
+        from realman_rl_simtoreal.hardware.servo import PoseStream
+        from realman_rl_simtoreal.preflight import fuse_sides
+
+        center = np.r_[self.snapshot.tcp[:2], self.site.table + .020]
+        pair = [(center + [sign * .033, 0., 0.], 0., 1.) for sign in (-1, 1)]
+        frame, estimate, start, _ = fuse_sides(self.site, [pair] * 12)
+        self.guard.frame, self.guard.estimate = frame, estimate
+        self.snapshot.tcp, self.snapshot.rotation = frame.to_base(start, self.snapshot.rotation)
+        self.q = self.guard.kin.solve_ik(self.snapshot.tcp, self.q, self.snapshot.rotation).q
+        self.snapshot.state = self.arm.read_state()
+        stream = PoseStream(self.arm, self.guard, self.jaw, Mock())
+        stream.confirm('insert_held', {})
+        stream.baseline()
+        stream.baseline(entry=True)
+        stream.send(np.zeros(3), np.zeros(3))
+        self.patches.enter_context(patch('realman_rl_simtoreal.deployment.sys.stdin', isatty=lambda: True))
+        self.patches.enter_context(patch('termios.tcflush'))
+        self.poll = self.patches.enter_context(patch('realman_rl_simtoreal.deployment.select.select',
+                                                    return_value=([1], [], [])))
+        return stream
+
+    def test_stall_pauses_after_twenty_seconds_then_resumes_from_feedback(self):
+        import sys
+        from realman_rl_simtoreal.deployment import insert_held
+        from realman_rl_simtoreal.insertion import ContactSettings
+
+        with self.insertion_stream() as stream:
+            settings = ContactSettings(period_s=.05, axial_step_m=.00008)
+            self.client.rm_movep_canfd.side_effect = lambda *_: 0
+            bias = stream.force.bias.copy()
+            estimate = stream.guard.estimate
+            started = self.clock
+            counts = []
+
+            def reply():
+                self.assertFalse(stream.confirmed)
+                with self.assertRaises(MotionSafetyError):
+                    self.arm.require_motion_enabled()
+                counts.append(self.client.rm_movep_canfd.call_count)
+                if len(counts) == 1:
+                    self.assertTrue(20. <= self.clock - started < 21.)
+                    return 'C\n'
+                return 'Q\n'
+
+            sys.stdin.readline.side_effect = reply
+            result = insert_held(stream, settings)
+            self.assertEqual(result['status'], 'operator_aborted')
+            self.assertIn('20 秒', result['reason'])
+            self.assertGreater(counts[1], counts[0])
+            self.assertEqual(self.client.rm_movep_canfd.call_count, counts[1])
+            self.assertIs(estimate, stream.guard.estimate)
+            np.testing.assert_array_equal(stream.force.bias, bias)
+            events = [c.args[0] for c in stream.log.record.call_args_list]
+            self.assertLess(events.index('stop_confirmed'), events.index('paused'))
+            self.assertNotIn('pose_command', events[events.index('paused'):events.index('resumed')])
+            self.assertEqual(events.count('resumed'), 1)
+            commands = [c for c in stream.log.record.call_args_list if c.args[0] == 'pose_command']
+            self.assertLess(np.linalg.norm(commands[counts[0]].kwargs['pose_base_wxyz'][:3] - self.snapshot.tcp),
+                            .0001)
+
+    def test_task_timeout_renews_window_and_empty_input_aborts(self):
+        import sys
+        from realman_rl_simtoreal.deployment import insert_held
+        from realman_rl_simtoreal.insertion import ContactSettings
+
+        self.site.motion = replace(self.site.motion, completion_timeout_s=.3)
+        with self.insertion_stream() as stream:
+            self.client.rm_movep_canfd.side_effect = lambda *_: 0
+            sys.stdin.readline.side_effect = ['C\n', '']
+            start = self.clock
+            result = insert_held(stream, ContactSettings(axial_step_m=.00008))
+            self.assertIn('任务', result['reason'])
+            self.assertGreaterEqual(self.clock - start, .6)
+            self.assertEqual(self.client.rm_set_arm_stop.call_count, 2)
+
+    def test_unconfirmed_pause_has_no_prompt_or_motion(self):
+        from realman_rl_simtoreal.deployment import pause_insertion
+
+        with self.assertRaisesRegex(MotionSafetyError, '止停未确认'), self.insertion_stream() as stream:
+            self.client.rm_get_arm_current_trajectory.return_value['trajectory_type'] = 2
+            pause_insertion(stream, '等待超时')
+        self.poll.assert_not_called()
+        self.client.rm_movep_canfd.assert_called_once()
+        with self.assertRaises(MotionSafetyError):
+            self.arm.require_motion_enabled()
+
+    def test_pending_choice_does_not_mask_overload(self):
+        from realman_rl_simtoreal.deployment import pause_insertion
+
+        with self.assertRaisesRegex(MotionSafetyError, '力矩超限'), self.insertion_stream() as stream:
+            def wait(*args):
+                self.w[0] = self.site.force['max_force_n'] + .01
+                return [], [], []
+            self.poll.side_effect = wait
+            pause_insertion(stream, '等待超时')
+        self.client.rm_movep_canfd.assert_called_once()
+        self.assertTrue(self.arm._faulted)
+
+    def test_resume_rechecks_tool_before_enabling_motion(self):
+        import sys
+        from realman_rl_simtoreal.deployment import pause_insertion
+
+        with self.assertRaisesRegex(MotionSafetyError, '工具、负载'), self.insertion_stream() as stream:
+            def change_tool():
+                tool = self.client.rm_get_current_tool_frame.return_value[1]
+                self.client.rm_get_current_tool_frame.return_value = (0, dict(tool, payload=1.2))
+                return 'C\n'
+            sys.stdin.readline.side_effect = change_tool
+            pause_insertion(stream, '等待超时')
+        self.client.rm_movep_canfd.assert_called_once()
+        self.assertTrue(self.arm._faulted)
+
+    def test_approach_resume_rechecks_remaining_segment(self):
+        import sys
+        from realman_rl_simtoreal.deployment import pause_insertion
+
+        with self.insertion_stream() as stream:
+            target = self.snapshot.tcp + [0., 0., .002], self.snapshot.rotation
+            sys.stdin.readline.return_value = 'C\n'
+            with patch.object(self.guard, 'preview', wraps=self.guard.preview) as preview:
+                self.assertTrue(pause_insertion(stream, '接近超时', target=target))
+                preview.assert_called_once()
+            stream.move(target)
+            np.testing.assert_allclose(stream.last.tcp, target[0], atol=.0001)
+
+    def test_bottom_pause_only_extends_readback(self):
+        import sys
+        from realman_rl_simtoreal.deployment import pause_insertion
+
+        with self.insertion_stream() as stream:
+            stream.request_stop()
+            sys.stdin.readline.return_value = 'C\n'
+            self.assertTrue(pause_insertion(stream, '近桌验收超时'))
+            stream.read()
+            with self.assertRaises(MotionSafetyError):
+                stream.send(np.zeros(3), np.zeros(3))
+        self.client.rm_movep_canfd.assert_called_once()
+        self.client.rm_set_arm_stop.assert_called_once()
+
     def test_translation_reserves_speed_for_controller_catchup(self):
         from realman_rl_simtoreal.hardware.servo import PoseStream
 

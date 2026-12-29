@@ -212,8 +212,8 @@ class RgbdPerceptionTests(unittest.TestCase):
             np.testing.assert_allclose(rot, DOWN, atol=1e-12)
             corners = np.array(vision['corners_base_m'])
             np.testing.assert_allclose((corners - origin) @ axes,
-                                       [[-.06,-.025,0], [.06,-.025,0], [.06,.025,0], [-.06,.025,0]], atol=1e-6)
-            estimate.centers[1, 0] += .008
+                                       [[-.065,-.03,0], [.065,-.03,0], [.065,.03,0], [-.065,.03,0]], atol=1e-6)
+            estimate.centers[1, 0] += .009
             self.assertLess(boundary_margin(estimate.centers, estimate.rotations, site.geometry), 0)
             np.testing.assert_allclose(frame.origin, origin, atol=1e-6)
         with self.assertRaises(MotionSafetyError):

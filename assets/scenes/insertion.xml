@@ -162,10 +162,10 @@
       <inertial pos="0 0 0" mass="0.09048864" diaginertia="2.727478424e-05 2.727478424e-05 2.919766784e-05" />
       <geom name="right_box" type="box" size="0.022 0.022 0.0205" contype="16" conaffinity="31" rgba=".08 .25 .75 1" />
     </body>
-    <geom type="box" pos="0.29 0 0.7501" size="0.00042 0.025 8e-05" contype="0" conaffinity="0" rgba=".99 .92 .63 1" />
-    <geom type="box" pos="0.41 0 0.7501" size="0.00042 0.025 8e-05" contype="0" conaffinity="0" rgba=".99 .92 .63 1" />
-    <geom type="box" pos="0.35 -0.025 0.7501" size="0.06 0.00042 8e-05" contype="0" conaffinity="0" rgba=".99 .92 .63 1" />
-    <geom type="box" pos="0.35 0.025 0.7501" size="0.06 0.00042 8e-05" contype="0" conaffinity="0" rgba=".99 .92 .63 1" />
+    <geom type="box" pos="0.285 0 0.7501" size="0.00042 0.030 8e-05" contype="0" conaffinity="0" rgba=".99 .92 .63 1" />
+    <geom type="box" pos="0.415 0 0.7501" size="0.00042 0.030 8e-05" contype="0" conaffinity="0" rgba=".99 .92 .63 1" />
+    <geom type="box" pos="0.35 -0.030 0.7501" size="0.065 0.00042 8e-05" contype="0" conaffinity="0" rgba=".99 .92 .63 1" />
+    <geom type="box" pos="0.35 0.030 0.7501" size="0.065 0.00042 8e-05" contype="0" conaffinity="0" rgba=".99 .92 .63 1" />
   </worldbody>
   <option timestep=".001" gravity="0 0 -9.81" integrator="implicitfast" cone="elliptic" impratio="50" />
   <contact>
