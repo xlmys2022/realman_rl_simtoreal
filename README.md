@@ -19,10 +19,9 @@ python -m pip install -e '.[hardware]'
 ```bash
 python scripts/evaluate.py reach --seed 191000 --episodes 20
 python scripts/evaluate.py lift --seed 707600 --episodes 16
-python scripts/evaluate.py insertion --seeds 108 122 144 130238 120110
 python scripts/evaluate.py insertion --base --seeds 108 122 144 130238 120110
 python scripts/evaluate.py lift --seed 707600 --render
-python scripts/evaluate.py insertion --seed 108 --gif outputs/insertion.gif
+python scripts/evaluate.py insertion --base --seed 108 --gif outputs/insertion.gif
 ```
 
 默认从 `models/<任务>/` 加载 `model.zip`、`config.json` 和 `state.json`。只加载可信文件。可通过 `--model` 指向新训练的 ZIP。默认结果只写终端，指定 `--json` 保存汇总，指定 `--trace` 保存逐步 JSONL，输出路径须为新文件。
@@ -31,22 +30,22 @@ python scripts/evaluate.py insertion --seed 108 --gif outputs/insertion.gif
 |---|---|---|
 | Reach | `random_start_multi_20cm_seed2027_continue` | 随机起点，连续达到五个目标 |
 | Lift | `pure_transfer_seed19609_initial_rgbd_contact` 的第 8192 步 | 首帧 RGB-D 和本体反馈，独立核对真实物块的净空、接触和保持时间 |
-| Insertion | `force_4127` | 初始视觉、力觉历史和接触引导，逐物理步检查边界与稳定插入 |
+| Insertion | `force_4127`（旧几何，仅归档） | 初始视觉、力觉历史和接触引导，逐物理步检查边界与稳定插入 |
 
 每个模型目录的 `evaluation.json` 保留当时的最终评估。对照当前 6FB 场景请看同一文件的 `replay_6fb`。历史 Reach 结果与当前场景有逐步差异。
 
-Insertion 的 `--base` 仅将 PPO 残差置零，使用同一物理环境与终止判据。默认 `initial_only`。传统模式可加 `--observation-mode wrist_hsv`，正式 PPO 始终使用自身保存的观测模式。用相同种子、`--level` 和 `--uncertainty` 做对照。
+Insertion 现用实测尼龙块几何，旧模型与新环境不兼容。`--base` 不加载模型，直接运行传统控制。仿真按整面支撑的实心块计算惯量，未称重时以 [PA6 参考密度](https://www.ensingerplastics.com/en-gb/shapes/pa6-tecamid-6-natural) 1.14 g/cm³ 估算，插入块 77.1 g，侧块各 90.5 g。摩擦系数仍为仿真假设。默认 `initial_only`。传统模式可加 `--observation-mode wrist_hsv`，正式 PPO 始终使用自身保存的观测模式。用相同种子、`--level` 和 `--uncertainty` 做对照。
 
 ## 训练与测试
 
 ```bash
 python scripts/train.py reach
 python scripts/train.py lift --init-model models/lift/model.zip
-python scripts/train.py insertion --init-model models/insertion/model.zip
+python scripts/train.py insertion
 python -m unittest discover -s tests
 ```
 
-训练默认值来自 `configs/<任务>.json`，命令行覆盖仅对本次运行生效。Reach 与 Lift 的 `--init-model` 迁移策略权重并重建优化器。未指定初始模型时，Lift 从正式 Reach 迁移臂分支。Insertion 续训保留优化器和计数，沿用模型的并行数、采样步长和批量大小。
+训练默认值来自 `configs/<任务>.json`，命令行覆盖仅对本次运行生效。Reach 与 Lift 的 `--init-model` 迁移策略权重并重建优化器。未指定初始模型时，Lift 从正式 Reach 迁移臂分支。Insertion 需先在当前几何下重新训练。只有匹配当前场景和控制契约的新模型可续训。
 
 训练按完整 PPO 更新计步，`--steps` 会向上取整到 `n_envs × n_steps` 的整数倍。终端和 CSV 显示最近 100 个已完成回合的成功率、平均回报、任务指标和耗时。每次运行只生成 `outputs/<任务>_<时间>/train.csv` 和 `final/`。需要中途保存时指定 `--checkpoint-every N`，单位为完整更新次数。测试使用临时目录，不会覆盖正式模型。
 
@@ -54,26 +53,38 @@ python -m unittest discover -s tests
 
 ### 预夹持 Insertion
 
-使用 [插入配置](configs/realman_insertion.json)。先在现场确认控制器、SDK 版本和透传能力，核对 `Base / Grip_plus`、256 mm TCP、碰撞保护和独立急停。仅限水平桌面。手动夹紧长方体，20 mm 边沿 TCP X，40 mm 边沿夹指闭合轴，底面朝 TCP +Z。操作员在运动范围外确认净空和持物可靠性。程序不会操作夹爪。
+**2026-12-28**　按当前工位两次竖直触地读数修正几何。闭爪最低点与 `Grip_plus` 重合，空夹闭合触地 Z 为 −39.800 mm，持绿色块触地 Z 为 −9.073 mm，相差 30.727 mm。[原五姿态报告](real_data/force/20261228T084424Z-3e1t9r1n/summary.json) 的工具系数据已用当前配置离线复算，补偿曲线与噪声结果一致。实际装夹、工具和负载未变，可直接复用。新几何仅做过离线测试。
 
-1. 量取桌面 Base Z、两侧块边长、插入块尺寸、TCP 至底面中心的向量 `tip_tcp_m`。配置中的 −40、40、20×40×70、44 mm 是起始值。核实腕部相机及支架包络、线缆扫掠和两色 HSV。按现场可用空间设置 `motion.workspace_min_m / workspace_max_m`，默认大范围只供预检。碰撞模型不包含现场杂物。
-2. 按 [五姿态测力](tools/README.md#预夹持插入测力) 填入夹持范围、过载上限与力方向，取得本次装夹可用的测力报告。以下命令均从仓库根目录执行。`--validate-site` 只检查配置并列出缺项，不连接设备。
+[现场配置](configs/realman_insertion.json) 使用 Base / Grip_plus、256 mm TCP、桌面 Base Z −39.8 mm 和碰撞等级 4。同一桌高下平移或旋转工位，手动调整至悬空、双侧块均清晰可见的观察位，直接启动正式程序即可。每回合由初始视觉确定 XY 和 yaw。程序用本机 DH 参数和工具长度计算 TCP 外包络，再从实测关节角逐段检查逆解、关节限位、奇异位形和模型碰撞。外包络内仍可能存在不可达点或未建模障碍。换到不平桌面时须复核局部桌高，程序会检查侧块顶面高度，但不会用相机读数自动改写桌面保护高度。
+
+1. 黄色、深蓝色侧块各 44×44×41 mm。深绿色插入块为 20.5×44×75 mm，短边沿 TCP X，44 mm 边沿夹爪闭合轴。人工居中预夹持，上端抵住基体，底面中心位于 TCP +Z 30.727 mm。实测值约束模型的闭爪指尖和抵靠面。后者距法兰 211.727 mm，仅允许顶面沿法向浅接触基体（模型穿透不超过 0.30 mm）。物块尺寸公差 ±0.5 mm。`clearance_min_size_only_m` 只扣除尺寸公差，未扣定位误差。深度流 848×480 对齐至已标定的 640×480 彩色图。
+2. 核对装夹、现场急停、人员和线缆净空、工具及控制器负载设置。夹持须处于模式 6，开度反馈 580～605，力反馈 1650～2150 g。相对本回合初值，开度变化超过 7 或力反馈下降超过 100 g 会中止。仅移动工位可沿用原测力报告。实际装夹几何、工具或负载改变后按[工具说明](tools/README.md#预夹持插入测力)重新测力。以下命令在仓库根目录的 `realman_rl` 环境运行。
 
 ```bash
-python -I scripts/deploy.py insertion --validate-site
-# 人工摆块并调整观察位，让两个顶面完整可见。只读复核工位、间隙、四角和候选路径
-python -I scripts/deploy.py insertion --ip "$CONTROLLER_IP"
-# 将 FORCE_REPORT 设为通过测力后终端打印的 summary.json 实际路径
+export CONTROLLER_IP=192.168.1.18
+export FORCE_REPORT=real_data/force/20261228T084424Z-3e1t9r1n/summary.json
+# 自动完成观察位、夹持、定位、路径和静态测力预检，随后等待确认。只做只读检查时去掉 --execute。
 python -I scripts/deploy.py insertion --ip "$CONTROLLER_IP" --force-report "$FORCE_REPORT" --execute
 ```
 
 3. 首次选约 25 mm 净间隙。执行入口会重新取 12 帧，至少 8 帧双侧有效。查看 `task_yaw_deg`、`gap_m`、`corners_base_m`、起点和扫掠路径，确认现场未变后输入 `INSERT_HELD`。仅初始定位使用 D435。Task 原点在两中心中点下方的桌面上，+X 沿两内表面法向的角平分线，由第一种颜色指向第二种颜色，+Z 朝上。虚拟区域固定为 Task X ±60、Y ±25 mm，无需实体标记。侧块估计更新不移动边界。
-4. 程序测静态零偏，经抬高、转向、平移、下降到达入口，在净空处再次测零。控制器在 Task 中计算插入端偏移和姿态增量，换到 Base 下发绝对 TCP 位姿。全程用 `rm_movep_canfd` 低跟随，每周期检查实际关节、TCP、夹持和六维力。读写超时、回读异常、超限或连续 6 秒无进展均中止，运动故障请求止停且不重发动作。止停不明时立即使用现场急停。
-5. 默认 40 mm 侧块要求估计深度至少 38 mm，姿态、夹持、接触和静止条件连续满足 0.5 秒。停稳后保持夹持，在终端依次确认插入成功、滑移和越界。人工按现场规程恢复。常规间隙通过后逐步缩小间隙，再引入单侧偏航或错位。插入中无法直接观测滑移或侧块真实边界。
+4. 确认后复核起始位姿、夹持与控制器保护，按需抬高，转向、平移、下降到达入口，在净空处再次测零。控制器在 Task 中计算插入端偏移和姿态增量，换到 Base 下发绝对 TCP 位姿。全程用 `rm_movep_canfd` 低跟随，周期 100 ms。空程定姿直线、插入的指令巡航上限分别为 10、4 mm/s，实测速度保护分别为 12、5 mm/s。实测速度高于巡航值时按超出量的一半减少后续进给。转动指令 1.5°/s，实测角速度保护 3°/s。新速度仅做过离线回放，首次现场执行须核对净空与急停。
+5. 目标预留 1 mm，不主动压桌。底面四角净空须在 0～2 mm 内，即估计深度至少 39 mm。最低角净空降至 0.75 mm，或进入 1 mm 内且轴向力达到 0.35 N 时，立即请求止停，后续只回读。若止停后 2 秒内仍未满足稳定插入条件则报错。规划与发令始终保留 0.75 mm 净空。
+6. 夹持、对齐、边界、接触力与静止条件连续满足 0.5 秒后给出初判。`bottom_contact` 表示在 1 mm 内持续测得轻微轴向承载（0.35～1.8 N，不含上限，横向力低于 0.30 N），`near_bottom` 表示达到稳定插入深度但缺少持续接触证据。独立回读确认停稳后保持夹持，人工确认实际插入、滑移与侧块越界情况。常规间隙通过后再逐步缩小间隙或引入偏航与错位。窄缝的居中终点预检按侧块刚好让出插入宽度计算，实际执行始终按当前估计检查指爪碰撞。
 
-每次在 `real_data/runs/` 新建目录。`summary.json` 保存配置、观测、阶段、时延、完成时间及结果或错误，`trace.jsonl` 保存回读、透传指令、力、估计间隙、深度和边界余量。真机参数与仿真配置分开。按需用 `--profile` 给测力和插入指定同一份现场配置。
+当前采用工具系局部去偏后的 |Fz| 识别轴向受阻，原始六维力和变换记录保留符号。0.35 N 开始减速，0.8 N 识别边缘承载，1.0 N 不再下压，继续增载至 1.8 N 逐渐增加退让。侧向推拨识别 0.30 N，受阻 1.2 N 且开口滞涨持续 0.4 秒后尝试换向。合力 3 N 或合力矩 0.45 N·m 立即触发止停，独立于普通调节，未滤波的去偏值同时受检。现场未验证载荷符号和测点，禁用力矩微调。
+
+空程只在预检过的定姿直线上允许沿运动方向滞后最多 8 mm，横向偏离、超前和插入段跟踪误差仍限 1 mm。接近终点自动减速，直线终点位置容差 0.6 mm。回读偶有延迟时下一帧顺延，保持发令间隔至少 100 ms。行程连续 5 秒无进展与目标发完后 5 秒未停稳分别报错。正式插入保留 9 秒无进展及 110 秒总时限。读写异常或超限时止停，不重发动作。止停不明时立即使用现场急停。中止后按现场规程恢复到可见两侧顶面的观察位，新回合重新定位。
+
+观察位没有固定的高度或角度。斜视时，先用深度分离顶面与同色侧壁，再投影到标定顶面。顶面和完整色块轮廓都按实测边长 ±10% 和至少 80% 填充率筛选，深度不足时不会仅凭颜色定位。识别失败时，终端按颜色给出主要拒绝原因和实测值。
+
+每次在 `real_data/runs/` 新建目录。只读和执行入口均在初始观察结束时保存已采集的同步帧，定位失败也保留。打开 `observation.png` 和 `hsv.png` 对比首帧原图与分割结果。`observation.npz` 保存整批 `rgb`、`depth_m`、`timestamp`、`camera_to_base`、共用的 `intrinsics` 和 `distortion`，以及按帧、颜色（黄色、深蓝）、行、列排列的 `hsv_masks`。`trace.jsonl` 中的 `vision` 事件按从 0 开始的帧号记录各色像素数、深度筛选、轮廓及判定结果。
+
+`summary.json` 保存配置、观测、阶段、时延、完成时间及结果或错误，`trace.jsonl` 保存回读、透传指令、力、估计间隙、深度和边界余量。超速时查看 `speed_trip` 的触发帧和测速窗口。`stop_ack` 表示 [SDK 停止请求](https://develop.realman-robotics.com/robot/apipython/classes/motionControl/) 返回成功。随后 `stop_check` 记录关节变化、持续静止时间和查询到的轨迹状态。只有 `stop_confirmed` 表示通过停稳判定。真机参数与仿真配置分开。按需用 `--profile` 给测力和插入指定同一份现场配置。
 
 ### Reach → Lift
+
+三项任务的工具点定义有区别。Reach 仿真跟踪法兰 `ee_site`，真机交接用 `Grip_plus` 的位置误差。Lift 使用独立的桌面场景和实测抓取高度。该旧场景的闭爪指尖在 TCP 上方约 4.44 mm，复用其近桌碰撞预测前应复核夹指净空。Insertion 的 `tip_tcp_m` 仅描述绿色块底面相对 `Grip_plus` 的偏移，不参与 Reach、Lift 或手眼外参计算。
 
 ```bash
 # 完全离线，校验两个模型、标定、工位、零位到观察位的路径

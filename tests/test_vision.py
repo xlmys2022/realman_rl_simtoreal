@@ -1,6 +1,8 @@
+import json
 import unittest
 from dataclasses import replace
 from enum import Enum
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -44,7 +46,93 @@ def synthetic_cube(center=(0.04, 0, 0.05), timestamp=0.0, occlude=False, tilt_ra
     return RgbdFrame(rgb, depth, intrinsic, pose, timestamp)
 
 
+def oblique_sides(tilt_deg, distance, yaw_deg):
+    """同色顶面和侧壁，用相机射线与两个实体长方体的交点生成深度。"""
+    from realman_rl_simtoreal.control import rotation_matrix
+
+    k = np.array([[605., 0., 160.], [0., 605., 100.], [0., 0., 1.]])
+    mid = np.array([.21, -.12, .0012])
+    pose = np.eye(4)
+    pose[:3, :3] = rotation_matrix([np.deg2rad(tilt_deg), 0., 0.]) @ np.diag([1., -1., -1.])
+    origin = pose[:3, 3] = mid - distance * pose[:3, 2]
+    v, u = np.mgrid[:200, :320]
+    rays = np.stack([u, v, np.ones_like(u)], axis=-1) @ np.linalg.inv(k).T @ pose[:3, :3].T
+    depth = (mid[2] - .041 - origin[2]) / rays[..., 2]
+    rgb = np.zeros((*depth.shape, 3), np.uint8)
+    axes = rotation_matrix([0., 0., np.deg2rad(yaw_deg)])
+    half = np.array([.022, .022, .0205])
+    centers = []
+    for sign, color in ((-1, [162, 145, 45]), (1, [0, 74, 151])):
+        center = mid + axes @ [sign * .0345, 0., -.0205]
+        centers.append(center)
+        offset = (center - origin) @ axes
+        with np.errstate(divide='ignore'):
+            a, b = (offset - half) / (rays @ axes), (offset + half) / (rays @ axes)
+        near, far = np.minimum(a, b).max(axis=-1), np.maximum(a, b).min(axis=-1)
+        hit = (near < far) & (near > 0) & (near < depth)
+        depth[hit], rgb[hit] = near[hit], color
+    return RgbdFrame(rgb, depth, k, pose, 1.), np.array(centers)
+
+
 class RgbdPerceptionTests(unittest.TestCase):
+    def test_oblique_insertion_rejects_side_wall_bias(self):
+        from realman_rl_simtoreal.insertion import locate_sides
+
+        for tilt, distance, yaw in ((15, .77, 0), (23, .60, 35), (30, .45, 90), (-20, .65, -25)):
+            with self.subTest(tilt=tilt, distance=distance, yaw=yaw):
+                image, centers = oblique_sides(tilt, distance, yaw)
+                details = []
+                sides = locate_sides(image, .044, .0012, height=.041, diagnostics=details)
+                self.assertTrue(all(s is not None for s in sides))
+                for (point, angle, _), center, (_, stats) in zip(sides, centers, details):
+                    self.assertGreater(max(stats['color']['size_mm']), 48.4)
+                    self.assertEqual(stats['fit'], 'top')
+                    np.testing.assert_allclose(point, center, atol=.001)
+                    self.assertLess(abs((np.rad2deg(angle) - yaw + 45) % 90 - 45), 1.)
+
+    def test_insertion_archive_and_rejection_details(self):
+        import cv2
+        from realman_rl_simtoreal.deployment import RunLog
+        from realman_rl_simtoreal.hardware.safety import MotionSafetyError
+        from realman_rl_simtoreal.preflight import InsertionSite, observe_insertion
+
+        image, _ = oblique_sides(20, .55, 15)
+        site = InsertionSite()
+        state = SimpleNamespace(joint_deg=np.zeros(6))
+        snapshot = SimpleNamespace(state=state)
+        for failed in (False, True):
+            rgb, depth = image.rgb.copy(), image.depth_m.copy()
+            if failed:
+                rgb[rgb[..., 0] > 0] = 0
+                depth[rgb[..., 2] > 0] = 0
+            batch = [(replace(image, rgb=rgb, depth_m=depth, timestamp=float(i)), state) for i in range(12)]
+            with self.subTest(failed=failed), TemporaryDirectory() as root, \
+                 patch('realman_rl_simtoreal.preflight.require_policy_camera'), \
+                 patch('realman_rl_simtoreal.preflight.RealCubeLocalizer.wrist_frame', side_effect=batch):
+                log = RunLog(root)
+                log.stage('observation')
+                if failed:
+                    with self.assertRaisesRegex(MotionSafetyError, '黄色 12 帧HSV 连通域不足.*深蓝 12 帧有效深度不足'):
+                        observe_insertion(site, None, None, snapshot, log=log)
+                else:
+                    *_, report = observe_insertion(site, None, None, snapshot, log=log)
+                    self.assertEqual(report['valid_frames'], 12)
+                    self.assertAlmostEqual(report['gap_m'], .025, delta=.001)
+                log.finish('failed' if failed else 'read_only')
+                rows = (log.directory / 'trace.jsonl').read_text().splitlines()
+                self.assertEqual(len(rows), 12)
+                self.assertEqual(json.loads(rows[-1])['frame'], 11)
+                self.assertEqual('reason' in json.loads(rows[0])['yellow'], failed)
+                with np.load(log.directory / 'observation.npz') as data:
+                    np.testing.assert_array_equal(data['timestamp'], np.arange(12))
+                    np.testing.assert_array_equal(data['rgb'][0], rgb)
+                    np.testing.assert_array_equal(data['depth_m'][-1], depth)
+                    np.testing.assert_array_equal(data['camera_to_base'][0], image.camera_to_base)
+                    for i, bounds in enumerate(site.vision['side_hsv']):
+                        np.testing.assert_array_equal(data['hsv_masks'][0, i], orange_mask(rgb, *bounds))
+                np.testing.assert_array_equal(cv2.imread(str(log.directory / 'observation.png')), rgb[..., ::-1])
+                self.assertTrue((log.directory / 'hsv.png').is_file())
+
     def test_insertion_pair_and_fixed_virtual_frame(self):
         from realman_rl_simtoreal.control import rotation_matrix, transform
         from realman_rl_simtoreal.hardware.safety import MotionSafetyError
@@ -53,15 +141,16 @@ class RgbdPerceptionTests(unittest.TestCase):
 
         site = InsertionSite()
         rgb = np.zeros((480, 640, 3), np.uint8)
-        rgb[200:281, 215:296] = [30, 127, 202]
-        rgb[200:281, 345:426] = [30, 175, 145]
+        rgb[196:285, 207:296] = [162, 145, 45]
+        rgb[196:285, 345:434] = [0, 74, 151]
+        rgb[364:430, 320:405] = [18, 72, 58]  # 夹持的绿色块
         intrinsics = np.array([[600., 0., 320.], [0., 600., 240.], [0., 0., 1.]])
         for angle in (0., 45., -45., 90., 179., -135.):
             axes = rotation_matrix([0., 0., np.deg2rad(angle)])
             origin = np.array([.34 + angle * .0001, -.23, site.table])
-            pose = transform(origin + [0., 0., .34], axes @ DOWN)
+            pose = transform(origin + [0., 0., .341], axes @ DOWN)
             image = RgbdFrame(rgb, np.full((480, 640), .3), intrinsics, pose, 1.)
-            pair = locate_sides(image, .04, site.table + .04, site.vision['side_hsv'], outline=True)
+            pair = locate_sides(image, .044, site.table + .041, site.vision['side_hsv'], height=.041)
             self.assertTrue(all(x is not None for x in pair))
             bad = [(p + .02, yaw, score) for p, yaw, score in pair]
             frame, estimate, start, vision = fuse_sides(site, [pair] * 8 + [bad])
@@ -70,7 +159,9 @@ class RgbdPerceptionTests(unittest.TestCase):
             np.testing.assert_allclose(frame.axes, axes, atol=1e-6)
             self.assertAlmostEqual(vision['gap_m'], .025, places=6)
             p, tool = frame.to_base(start, np.array(DOWN))
-            np.testing.assert_allclose(p + tool @ site.geometry.tip_tcp, origin + [0., 0., .05], atol=1e-6)
+            np.testing.assert_allclose(p + tool @ site.geometry.tip_tcp, origin + [0., 0., .051], atol=1e-6)
+            np.testing.assert_allclose(estimate.centers[:, 2], .0205, atol=1e-6)
+            self.assertAlmostEqual(vision['clearance_min_size_only_m'], .0035, places=6)
             local, rot = frame.to_task(p, tool)
             np.testing.assert_allclose(local, start, atol=1e-12)
             np.testing.assert_allclose(rot, DOWN, atol=1e-12)
@@ -82,8 +173,11 @@ class RgbdPerceptionTests(unittest.TestCase):
             np.testing.assert_allclose(frame.origin, origin, atol=1e-6)
         with self.assertRaises(MotionSafetyError):
             fuse_sides(site, [pair] * 7)
-        rgb[:] = 0
-        self.assertEqual(locate_sides(image, .04, 0., site.vision['side_hsv'], outline=True), [None, None])
+        image.depth_m[:] = .341  # 颜色仍在，深度落在桌面上，不能据此放行。
+        details = []
+        self.assertEqual(locate_sides(image, .044, .001, site.vision['side_hsv'], height=.041,
+                                      diagnostics=details), [None, None])
+        self.assertTrue(all('顶面高度' in stats['reason'] for _, stats in details))
 
     def test_hsv_mask_has_white_orange_target_and_black_background(self):
         rgb = np.array([[[230, 89, 25], [122, 82, 46], [255, 255, 255], [25, 89, 230]]], dtype=np.uint8)
@@ -287,6 +381,14 @@ class CameraTests(unittest.TestCase):
         np.testing.assert_allclose(sample.depth_m[:, 0], self.z16[:, 1] * 0.002)
         np.testing.assert_array_equal(sample.depth_m[:, -1], [0, 0])
         self.assertEqual(self.rs.rs2_project_point_to_pixel.call_count, 8)
+
+    def test_depth_width_keeps_color_calibration(self):
+        with RealSenseCamera(width=4, height=2, depth_width=6) as camera:
+            sample = camera.capture()
+            self.assertEqual(sample.depth_m.shape, (2, 4))
+            self.assertEqual(sample.rgb.shape, (2, 4, 3))
+            self.cfg.enable_stream.assert_any_call('color', 4, 2, 'rgb8', 30)
+            self.cfg.enable_stream.assert_any_call('depth', 6, 2, 'z16', 30)
 
     def test_global_clock_interval_and_duplicate_frame_is_dropped(self):
         first = self.pair(color_ms=10_005, depth_ms=10_001, clock=Clock.global_time)

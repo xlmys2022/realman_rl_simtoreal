@@ -9,6 +9,7 @@ import numpy as np
 from . import HardwareError, HardwareTimeout
 from .. import INSERTION_SCENE
 from ..control import ToolKinematics, rotation_vector, LINK_X, LINK_Z, MAX_WIDTH, SIGNS, validate_transform, width_to_angle
+from ..insertion import bottom_clearances
 from ..simulation import TabletopModel, initialize
 
 
@@ -24,6 +25,7 @@ class MotionSpeedMonitor:
     def __init__(self, linear_limit_m_s, joint_limit_deg_s):
         self.linear_limit_m_s = linear_limit_m_s
         self.joint_limit_deg_s = joint_limit_deg_s
+        self.linear_speed_m_s = self.span_s = 0.
         self._samples = deque()
 
     def observe(self, state, tcp):
@@ -38,10 +40,12 @@ class MotionSpeedMonitor:
             anchor, anchor_tcp = self._samples[0]
             span = max(self.window_s, state.request_end_s - anchor.request_start_s)
             tcp_travel = np.linalg.norm(tcp - anchor_tcp)
+            self.span_s = span
+            self.linear_speed_m_s = float(tcp_travel / span)
             if tcp_travel > self.linear_limit_m_s * span + 0.0001:
-                rate = tcp_travel / span
                 raise MotionSafetyError(
-                    f'实测 TCP 线速度超出现场限值 · {rate * 1000:.2f}/' f'{self.linear_limit_m_s * 1000:g} mm/s'
+                    f'实测 TCP 线速度超出现场限值 · {self.linear_speed_m_s * 1000:.2f}/'
+                    f'{self.linear_limit_m_s * 1000:g} mm/s · {span*1000:.1f} ms 内 {tcp_travel*1000:.3f} mm'
                 )
             travel = abs(state.joint_deg - anchor.joint_deg)
             axes = np.flatnonzero(travel > self.joint_limit_deg_s * span + 0.03)
@@ -227,7 +231,7 @@ class InsertionGuard:
         for i in range(4):
             spec.delete(spec.geom(f'table_leg_{i}'))
         for name in ('left_box', 'right_box'):
-            spec.geom(name).size[:] = site.geometry.edge / 2
+            spec.geom(name).size[:] = site.geometry.side_half
         spec.geom('target_box').size[:] = np.asarray(site.geometry.peg) / 2
         camera = site.calibration.camera_to_flange()
         quat = np.empty(4)
@@ -240,7 +244,7 @@ class InsertionGuard:
         self.data = initialize(self.model)
         self.update(width)
 
-    def update(self, width):
+    def update(self, width, *, preview_centers=None):
         self.width = width
         for name, sign in SIGNS.items():
             self.data.joint(name).qpos[:] = sign * width_to_angle(width)
@@ -249,26 +253,38 @@ class InsertionGuard:
             if self.estimate is None:  # 测力工具必须在无障碍的自由空间工作
                 pose[:3] = [5 + index, 5, 5]
             else:
-                p, r = self.frame.to_base(self.estimate.centers[index], self.estimate.rotations[index])
+                centers = self.estimate.centers if preview_centers is None else preview_centers
+                p, r = self.frame.to_base(centers[index], self.estimate.rotations[index])
                 pose[:3] = p
                 mujoco.mju_mat2Quat(pose[3:], r.flatten())
 
-    def check(self, q, *, contact=False):
+    @property
+    def command_clearance(self):
+        return self.site.tolerance + 0.00025
+
+    def check(self, q, *, contact=False, feedback=False):
         snap, g = self.snapshot, self.site.geometry
         if np.any(np.rad2deg(q) <= snap.joint_low) or np.any(np.rad2deg(q) >= snap.joint_high):
             raise MotionSafetyError('插入关节限位')
         tcp, tool = self.kin.fk(q)
         self.site.motion.require_in_workspace(tcp, '插入预测 TCP')
+        # 观察位、路径采样点和实测回读都要避开奇异位形。
+        jp, jr = self.kin.jacobian(q)
+        if np.linalg.cond(np.vstack([jp, 0.2 * jr])) > 1000:
+            raise MotionSafetyError('持物路径接近关节奇异位形')
         tip = tcp + tool @ g.tip_tcp
         rotation = tool @ np.diag([1., -1., -1.])
-        lowest = tip[2] + min(0., rotation[2, 2] * g.peg[2]) - abs(rotation[2, :2]) @ (np.array(g.peg[:2]) / 2)
-        if lowest < self.site.table + 0.00025:
+        lowest, _ = bottom_clearances(tip[2] - self.site.table, rotation, g.peg)
+        lowest += min(0., rotation[2, 2] * g.peg[2])
+        # 仅插入回读允许到达桌面，以便立即止停和验收。预检、插值和发令都保留原净空。
+        limit = 0. if contact and feedback else self.command_clearance
+        if lowest < limit - 1e-9:
             raise MotionSafetyError('持物最低点触发桌面保护')
         if contact:
             if rotation[2, 2] < np.cos(np.deg2rad(self.site.servo['max_tilt_deg'])):
                 raise MotionSafetyError('插入倾角超限')
             local, _ = self.frame.to_task(tip, rotation)
-            if local[2] > g.edge + self.site.clearance + 0.003:
+            if local[2] > g.height + self.site.clearance + 0.003:
                 raise MotionSafetyError('插入卸载超过入口上限')
             if np.any(abs(local[:2]) > [self.site.servo['max_push_m'] + g.peg[0] / 2, g.peg[1] / 4]):
                 raise MotionSafetyError('插入端偏离通道')
@@ -277,15 +293,19 @@ class InsertionGuard:
         pose[:3] = tip + rotation[:, 2] * g.peg[2] / 2
         mujoco.mju_mat2Quat(pose[3:], rotation.flatten())
         mujoco.mj_fwdPosition(self.model, self.data)
-        for pair, kind in zip(self.data.contact.geom, self.contacts.types(self.data)):
+        for pair, kind, distance in zip(self.data.contact.geom, self.contacts.types(self.data), self.data.contact.dist):
             if kind == 0 or (kind == 4 and not contact):
                 names = [self.model.geom(i).name for i in pair]
-                raise MotionSafetyError(f'工位碰撞预测 · {names}')
+                raise MotionSafetyError(f'工位碰撞预测 · {names} · 模型有符号间距 {1000 * distance:.3f} mm')
         return tcp, tool
 
     def solve(self, start_q, target, *, contact=False, online=False):
         point, rotation = target
-        self.site.motion.require_in_workspace(point, '候选目标')
+        point = self.site.motion.require_in_workspace(point, '候选目标')
+        # 从候选 TCP 沿实际工具轴回到腕心，避免直接把法兰工作半径当成 TCP 半径。
+        wrist = point - np.asarray(rotation)[:, 2] * self.site.wrist_tcp
+        if np.linalg.norm(wrist - [0., 0., self.site.shoulder_z]) > self.site.wrist_reach:
+            raise MotionSafetyError('候选位姿超出机械臂腕心可达范围')
         result = self.kin.solve_ik(point, start_q, rotation, position_tolerance=2e-6, damping=0.002,
                                    seed_weight=1e-6, max_iterations=24)
         if not result.success:
@@ -293,9 +313,6 @@ class InsertionGuard:
         step = np.max(abs(result.q - start_q))
         if step > np.deg2rad(5):
             raise MotionSafetyError('逆解关节不连续')
-        jp, jr = self.kin.jacobian(result.q)
-        if np.linalg.cond(np.vstack([jp, 0.2 * jr])) > 1000:
-            raise MotionSafetyError('持物路径接近关节奇异位形')
         if online:
             self.check((start_q + result.q) / 2, contact=contact)
         self.check(result.q, contact=contact)

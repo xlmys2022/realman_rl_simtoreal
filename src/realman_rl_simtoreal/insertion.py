@@ -38,12 +38,14 @@ from .vision import UprightCubeDetector, cube_outline_yaw, load_calibration
 CENTER = (0.35, 0.0)
 TABLE = 0.75
 AREA_HALF = (0.060, 0.025)
-BLOCK = (0.04, 0.04, 0.04)
-PEG = (0.02, 0.04, 0.07)
-DENSITY = 1040.0
-SPACING = 0.065
-TIP_OFFSET = 0.044  # TCP 到插入块底面中心，沿工具 +Z
-START_HEIGHT = 0.050
+BLOCK = (0.044, 0.044, 0.041)
+PEG = (0.0205, 0.044, 0.075)
+DENSITY = 1140.0  # 实心尼龙名义值，未称重
+SPACING = 0.070
+TIP_OFFSET = 0.030727  # 同一桌面持块、闭爪触底的 TCP Z 差，沿工具 +Z
+START_HEIGHT = BLOCK[2] + 0.010
+BOTTOM_TARGET = 0.001  # 目标预留 1 mm，不主动压桌
+BOTTOM_BAND = 0.002  # 整个底面须进入最后 2 mm
 DOWN = ((1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0))
 
 
@@ -55,18 +57,26 @@ class InsertionGeometry:
     edge: float = BLOCK[0]
     peg: tuple = PEG
     tip_tcp: tuple = (0., 0., TIP_OFFSET)
+    height: float = BLOCK[2]
+
+    @property
+    def side_half(self):
+        return np.array([self.edge, self.edge, self.height]) / 2
 
 
 @dataclass(frozen=True)
 class ContactSettings:
     lateral_n: float = 0.045
-    onset_n: float = 0.15
-    edge_n: float = 0.28
-    trim_n: float = 0.35
-    stuck_n: float = 0.38
-    moment_arm_m: float | None = 0.300
+    onset_n: float = 0.35
+    edge_n: float = 0.8
+    trim_n: float = 1.0
+    stuck_n: float = 1.2
+    relief_n: float = 1.8
+    magnitude_only: bool = False
+    moment_arm_m: float | None = REALMAN_TABLETOP.flange_tcp_m + TIP_OFFSET
     period_s: float = 0.05
     push_step_m: float = 0.00045
+    axial_step_m: float = 0.002
 
 
 @dataclass(frozen=True)
@@ -149,9 +159,10 @@ class InsertionContacts:
             model.geom(s).id for s in ('target_box', 'left_box', 'right_box', 'support_top')
         ]
         self.kinds = np.zeros((model.ngeom, model.ngeom), dtype=np.uint8)
+        seat = model.geom('4C2_baselink_collision').id
+        self.kinds[seat, self.target] = self.kinds[self.target, seat] = 5
+        self.peg_half = model.geom_size[self.target]
         for i in range(model.ngeom):
-            if model.geom(i).name.startswith(('left_rail_', 'right_rail_')):
-                self.kinds[i, table] = self.kinds[table, i] = 3
             for k, name in enumerate(('left_pad_', 'right_pad_'), 1):
                 if model.geom(i).name.startswith(name):
                     self.kinds[i, self.target] = self.kinds[self.target, i] = k
@@ -160,12 +171,23 @@ class InsertionContacts:
         for i, j in ((self.target, left), (self.target, right), (left, right)):
             self.kinds[i, j] = self.kinds[j, i] = 4
         self.limits = np.array(
-            [UNEXPECTED_PENETRATION, PAD_PENETRATION, PAD_PENETRATION, SUPPORT_PENETRATION, 0.0003]
+            [UNEXPECTED_PENETRATION, PAD_PENETRATION, PAD_PENETRATION, SUPPORT_PENETRATION, 0.0003, 0.0003]
         )
 
     def types(self, data):
         pairs = data.contact.geom
-        return self.kinds[pairs[:, 0], pairs[:, 1]]
+        kinds = self.kinds[pairs[:, 0], pairs[:, 1]]
+        # 仅允许绿色块顶面沿法向浅抵靠基体。保留真实接触求解与其他碰撞检测。
+        for i in np.flatnonzero(kinds == 5):
+            c = data.contact[i]
+            axes = data.geom_xmat[self.target].reshape(3, 3)
+            point = (c.pos - data.geom_xpos[self.target]) @ axes
+            outward = c.frame[:3] if c.geom[0] == self.target else -c.frame[:3]
+            if (c.dist < -self.limits[5] or outward @ axes[:, 2] < 0.995
+                    or abs(point[2] - self.peg_half[2]) > self.limits[5]
+                    or np.any(abs(point[:2]) > self.peg_half[:2] + self.limits[5])):
+                kinds[i] = 0
+        return kinds
 
     def check(self, data):
         require(
@@ -184,45 +206,9 @@ class InsertionContacts:
         return result
 
 
-def rail_scene(path):
-    """桌面看到两条 40×8 mm 支承带，其他接触仍使用完整外形。"""
-    spec = mujoco.MjSpec.from_file(str(path))
-    for name in ('left', 'right'):
-        body = spec.body(name + '_object')
-        # 排除整块与桌面的自动碰撞，仅保留下方指定的两对。代理几何不参与质量计算。
-        spec.add_exclude(bodyname1=body.name, bodyname2='support')
-        pair = next(p for p in spec.pairs if p.geomname1 == name + '_box' and p.geomname2 == 'support_top')
-        for i, y in enumerate((-0.016, 0.016)):
-            rail = name + '_rail_' + str(i)
-            body.add_geom(
-                name=rail,
-                type=mujoco.mjtGeom.mjGEOM_BOX,
-                size=[0.020, 0.004, 0.020],
-                pos=[0.0, y, 0.0],
-                mass=0.0,
-                contype=0,
-                conaffinity=0,
-                rgba=[0.0, 0.0, 0.0, 0.0],
-            )
-            if i == 0:
-                pair.geomname1 = rail
-            else:
-                spec.add_pair(
-                    geomname1=rail,
-                    geomname2='support_top',
-                    condim=pair.condim,
-                    solref=pair.solref,
-                    solimp=pair.solimp,
-                    friction=pair.friction,
-                )
-    return spec
-
-
 def apply_dynamics(model, data, conditions):
-    # 40 mm 外壳减去 30 mm 同心方腔，再加均匀内芯。底面薄层只改变摩擦。
-    outer, core, density = 0.04, 0.03, 1040.0
-    shell_mass = density * (outer**3 - core**3)
-    shell_inertia = density * (outer**5 - core**5) / 6
+    # 实心矩形尼龙块，绕质心的三个主惯量分别计算。
+    squared = np.square(BLOCK)
     pairs = {
         frozenset((model.geom(i).name, model.geom(j).name)): k
         for k, (i, j) in enumerate(zip(model.pair_geom1, model.pair_geom2))
@@ -230,22 +216,19 @@ def apply_dynamics(model, data, conditions):
     for i, name in enumerate(('left', 'right')):
         body = model.body(name + '_object').id
         mass = conditions.masses[i]
-        if mass <= shell_mass:
-            raise ValueError('Side mass must exceed shell mass')
         model.body_mass[body] = mass
-        model.body_inertia[body] = shell_inertia + (mass - shell_mass) * core**2 / 6
-        # 显式对的两个切向滑动系数都要更新。正差值表示局部 +Y 支承带更涩。
-        model.pair_friction[pairs[frozenset((name + '_box', 'target_box'))], :2] = conditions.peg_mu[i]
-        for j, sign in enumerate((-1, 1)):
-            index = pairs[frozenset((name + '_rail_' + str(j), 'support_top'))]
-            model.pair_friction[index, :2] = conditions.floor_mu[i] + sign * conditions.rail_delta[i]
+        model.body_inertia[body] = mass * (squared.sum() - squared) / 12
+        for other, mu in [('target_box', conditions.peg_mu[i]), ('support_top', conditions.floor_mu[i])]:
+            model.pair_friction[pairs[frozenset((name + '_box', other))], :2] = mu
     mujoco.mj_setConst(model, data)
 
 
 def place_peg(data, grip, tcp, tip_offset):
     """仅复位时沿指垫切面移动、绕闭合轴旋转，不向指垫法向引入穿透。"""
     x, z, pitch = grip
-    rel_z = 0.035 - tip_offset
+    # 倾斜预夹持时以最高的顶边抵靠基体，禁止复位时穿入基体。
+    rel_z = PEG[2] / 2 - tip_offset
+    z = min(z, (PEG[2] - tip_offset) * (1 - np.cos(pitch)) - PEG[0] / 2 * abs(np.sin(pitch)))
     pose = data.joint('target_free').qpos
     pose[:3] = tcp + np.array([x + rel_z * np.sin(pitch), 0.0, z + rel_z * np.cos(pitch)])
     pose[3:] = [np.cos(pitch / 2), 0.0, np.sin(pitch / 2), 0.0]
@@ -276,8 +259,7 @@ def wrist_scene(scene):
 class InsertionRuntime:
     def __init__(self, config, start, down):
         self.config = config
-        scene = rail_scene(INSERTION_SCENE)
-        self.model, self.joint_ids, self.actuator_ids = load_model(wrist_scene(scene), gravity_compensation=True)
+        self.model, self.joint_ids, self.actuator_ids = load_model(wrist_scene(INSERTION_SCENE), gravity_compensation=True)
         self.camera = MujocoRgbdCamera(self, depth_unit_m=REALMAN_TABLETOP.depth_unit_m)
         model = self.model
         # IK 和参考预检使用独立的名义模型，不能访问每回合的质量、摩擦或物体真值。
@@ -318,7 +300,7 @@ class InsertionRuntime:
         require(ik.success, 'Unreachable pregrasp')
         self.home = ik.q
 
-    def prepare(self, sides, *, conditions, tip_offset=0.044):
+    def prepare(self, sides, *, conditions, tip_offset=TIP_OFFSET):
         self._prepared = False
         d, model = self.data, self.model
         apply_dynamics(model, d, conditions)
@@ -326,7 +308,7 @@ class InsertionRuntime:
         d.qpos[:6] = d.ctrl[:6] = self.home
         # 初始每个指垫约 10 µm 预压，防止浮点误差导致单侧首先承载。
         for name, sign in SIGNS.items():
-            d.joint(name).qpos[:] = sign * width_to_angle(0.03998)
+            d.joint(name).qpos[:] = sign * width_to_angle(PEG[1] - 0.00002)
         d.ctrl[-1] = width_to_angle(self.width)
         grip = conditions.grip_x_z_pitch
         place_peg(d, grip, self.start, tip_offset)
@@ -476,19 +458,25 @@ def matrices(quat):
 
 def boundary_margin(positions, rotations, geometry=InsertionGeometry()):
     # 盒子在各轴的投影半径等于三个半边的绝对投影之和，等价于检查全部八个顶点。
-    radii = np.abs(rotations[..., :2, :]) @ np.full(3, geometry.edge / 2)
+    radii = np.abs(rotations[..., :2, :]) @ geometry.side_half
     return (AREA_HALF - np.abs(positions[..., :2] - geometry.center) - radii).min(axis=(-2, -1))
 
 
-def slot(centers, rotations, edge=BLOCK[0]):
+def slot(centers, rotations, edge=BLOCK[0], *, height=None):
     """沿两侧内表面法向的角平分线估计通道。仅依赖可替换的物块位姿。"""
     yaw = np.arctan2(rotations[:, 1, 0], rotations[:, 0, 0])
     angle = yaw.mean()
     axis = np.array([np.cos(angle), np.sin(angle), 0.0])
-    half = np.abs(axis @ rotations) @ np.full(3, edge / 2)
+    half = np.abs(axis @ rotations) @ (np.array([edge, edge, edge if height is None else height]) / 2)
     gap = (centers[1] - centers[0]) @ axis - half.sum()
     center = centers.mean(axis=0) + axis * ((half[0] - half[1]) * 0.5)
     return center, axis, gap, yaw
+
+
+def bottom_clearances(height, rotation, peg):
+    """输入底面中心相对桌面的高度，返回倾斜底面四角的最低、最高净空。"""
+    extent = np.abs(rotation[..., 2, :2]) @ (np.asarray(peg[:2]) / 2)
+    return height - extent, height + extent
 
 
 def physical_status(poses, velocities, gripped):
@@ -498,12 +486,13 @@ def physical_status(poses, velocities, gripped):
     margin = boundary_margin(positions[:, 1:], rotation[:, 1:])
     peg = rotation[:, 0]
     bottom = positions[:, 0] - peg[:, :, 2] * (PEG[2] / 2)
-    highest = bottom[:, 2] - TABLE + np.abs(peg[:, 2, :2]) @ (np.array(PEG[:2]) / 2)
+    lowest, highest = bottom_clearances(bottom[:, 2] - TABLE, peg, PEG)
     # 在插入块自身坐标中，两侧中心须在相反方向，且两侧均有充分的竖向和横向重叠。
     relative = (positions[:, 1:] - bottom[:, None, :]) @ peg
-    between = (relative[:, 0, 0] < -0.025) & (relative[:, 1, 0] > 0.025)
-    overlap = (np.abs(relative[:, :, 1]) < 0.010).all(axis=1) & (
-        np.abs(positions[:, 1:, 2] - TABLE - 0.020) < 0.003
+    minimum = BLOCK[0] / 2 + PEG[0] / 4
+    between = (relative[:, 0, 0] < -minimum) & (relative[:, 1, 0] > minimum)
+    overlap = (np.abs(relative[:, :, 1]) < PEG[1] / 4).all(axis=1) & (
+        np.abs(positions[:, 1:, 2] - TABLE - BLOCK[2] / 2) < 0.003
     ).all(axis=1)
     stable = (np.linalg.norm(velocities[..., :3], axis=-1).max(axis=1) < 0.003) & (
         np.linalg.norm(velocities[..., 3:], axis=-1).max(axis=1) < 0.12
@@ -515,21 +504,20 @@ def physical_status(poses, velocities, gripped):
         & stable
         & (margin >= 0)
         & (peg[:, 2, 2] >= np.cos(np.deg2rad(5.0)))
-        & (highest <= 0.002)
-        & (highest >= -0.0003)
+        & (highest <= BOTTOM_BAND)
+        & (lowest >= -SUPPORT_PENETRATION)
     )
-    return margin, good, 0.040 - highest[-1]
+    return margin, good, BLOCK[2] - highest[-1]
 
 
 @dataclass(frozen=True)
 class Conditions:
     # 分别按左、右排列。长度 m、角度 rad、质量 kg。
-    masses: tuple = (0.06656, 0.06656)
+    masses: tuple = (float(np.prod(BLOCK) * DENSITY),) * 2
     floor_mu: tuple = (0.38, 0.38)
     peg_mu: tuple = (0.28, 0.28)
     grip_x_z_pitch: tuple = (0.0, 0.0, 0.0)
     bias_xy_yaw: tuple = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
-    rail_delta: tuple = (0.0, 0.0)
 
     def measure(self, centers, rotations):
         """只对每次新视觉测量施加一次回合固定偏差，不在历史估计上重复叠加。"""
@@ -548,55 +536,65 @@ def sample_conditions(rng, difficulty):
         raise ValueError('Invalid uncertainty')
     if not difficulty:
         return Conditions()
-    masses = tuple(rng.uniform(0.042, 0.094, 2))
+    masses = tuple(np.prod(BLOCK) * DENSITY * rng.uniform(0.95, 1.05, 2))
     floor = tuple(rng.uniform(0.20, 0.56, 2))
     peg = tuple(rng.uniform(0.18, 0.40, 2))
     grip = (0.0, 0.0, 0.0)
     bias = np.zeros((2, 3))
     if difficulty >= 2:
-        grip = tuple(rng.uniform(-1.0, 1.0, 3) * [0.00045, 0.00075, np.deg2rad(0.65)])
+        grip = tuple(rng.uniform(-1.0, 1.0, 3) * [0.00045, 0., np.deg2rad(0.35)])
     if difficulty >= 3:
         # 公共标定偏差和两块各自的定位偏差分开采样，不随控制步刷新。
         bias += rng.uniform(-1.0, 1.0, 3) * [0.00065, 0.00065, np.deg2rad(0.5)]
         bias += rng.uniform(-1.0, 1.0, (2, 3)) * [0.00025, 0.00025, np.deg2rad(0.4)]
-    delta = np.zeros(2)
     if difficulty >= 4:
-        # 保持平均摩擦不变。两条等宽支承带可使用不同覆层，各自系数限制在 0.10～0.74。
-        span = np.minimum(np.array(floor) - 0.10, 0.74 - np.array(floor))
-        delta = rng.choice([-1, 1], 2) * rng.uniform(0.45, 1.0, 2) * span
-    return Conditions(masses, floor, peg, grip, tuple(map(tuple, bias)), tuple(delta))
+        bias += rng.uniform(-1.0, 1.0, (2, 3)) * [0.00025, 0.00025, np.deg2rad(0.4)]
+    return Conditions(masses, floor, peg, grip, tuple(map(tuple, bias)))
 
 
-SIDE_HSV = (((98, 100, 35), (121, 255, 255)), ((71, 100, 35), (94, 255, 255)))
+SIDE_HSV = (((18, 62, 112), (34, 255, 255)), ((99, 150, 108), (120, 255, 255)))
 
 
-def locate_sides(frame, edge, top_z, ranges=SIDE_HSV, *, outline=False):
-    """返回基座系中心、绕 Z 角和置信度。缺测的侧块单独返回 None。"""
+def locate_sides(frame, edge, top_z, ranges=SIDE_HSV, *, outline=False, height=None, diagnostics=None):
+    """缺测的侧块单独返回 None。可按颜色顺序收集原始 HSV 掩膜和筛选结果。"""
     result = []
     for low, high in ranges:
         detector = UprightCubeDetector(edge_m=edge, hsv_low=low, hsv_high=high, minimum_pixels=100)
-        found = detector.detect(frame, top_z_bounds_m=(top_z - 0.004, top_z + 0.004))
+        found = detector.detect(frame, top_z_bounds_m=(top_z - 0.004, top_z + 0.004), height_m=height)
+        stats = detector.diagnostics
+        if diagnostics is not None:
+            diagnostics.append((detector.hsv_mask, stats))
         # 只信任有充分顶面支持的观测。正方形边向有 90 度等价解。
-        if found is None or found.confidence < 0.97 or found.pixels < 500:
+        if found is None:
+            result.append(None)
+            continue
+        if found.pixels < 500:
+            stats.update(reason='顶面像素不足', detail=f'{found.pixels}/500 px')
+            result.append(None)
+            continue
+        if found.confidence < 0.97:
+            stats.update(reason='顶面置信度不足', detail=f'{found.confidence:.3f}/0.97')
             result.append(None)
             continue
         yaw = (found.yaw_rad + np.pi / 4) % (np.pi / 2) - np.pi / 4
-        if outline:
+        if outline and height is None:
             # 斜视时侧面也会落在 HSV 轮廓内，此时保留 RGB-D 顶面方向。
             angle = cube_outline_yaw(frame, detector.mask, found.position_m[2] + edge / 2, edge)
             if angle is not None and abs((angle - yaw + np.pi / 4) % (np.pi / 2) - np.pi / 4) < np.deg2rad(3):
                 yaw = angle
+        if diagnostics is not None:
+            stats.update(center_m=found.position_m.tolist(), yaw_deg=float(np.rad2deg(yaw)))
         result.append((found.position_m, yaw, found.confidence))
     return result
 
 
 class SlotEstimate:
     @classmethod
-    def stationary(cls, centers, rotations, edge, confidence, stamp):
+    def stationary(cls, centers, rotations, edge, confidence, stamp, *, height=None):
         estimate = cls.__new__(cls)
         estimate.centers, estimate.rotations = centers.copy(), rotations.copy()
         estimate.initial = centers.copy()
-        estimate.initial_gap = slot(centers, rotations, edge)[2]
+        estimate.initial_gap = slot(centers, rotations, edge, height=height)[2]
         estimate.visible = np.zeros(2, bool)
         estimate.last_seen = np.full(2, stamp)
         estimate.confidence = np.array(confidence, dtype=float)
@@ -614,13 +612,13 @@ class SlotEstimate:
         if not self.visible.all():
             raise ValueError('Both side blocks must be visible at the observation pose')
         self.initial = self.centers.copy()
-        self.initial_gap = slot(self.centers, self.rotations)[2]
+        self.initial_gap = slot(self.centers, self.rotations, height=BLOCK[2])[2]
 
     def observe(self, frame, base, measure):
         origin, axes = base
         self.captures += 1
         self.visible[:] = False
-        detections = locate_sides(frame, BLOCK[0], TABLE + BLOCK[2] - origin[2])
+        detections = locate_sides(frame, BLOCK[0], TABLE + BLOCK[2] - origin[2], height=BLOCK[2])
         centers = np.zeros((2, 3))
         rotations = np.stack([np.eye(3)] * 2)
         for i, found in enumerate(detections):
@@ -658,12 +656,12 @@ class ContactGuide:
 
     @staticmethod
     def margins(s):
-        radii = np.abs(s.rotations[:, :2]) @ np.full(3, s.geometry.edge / 2)
+        radii = np.abs(s.rotations[:, :2]) @ s.geometry.side_half
         return (AREA_HALF - np.abs(s.centers[:, :2] - s.geometry.center) - radii).min(axis=1)
 
     @classmethod
     def start(cls, s, settings=ContactSettings()):
-        radii = np.abs(s.rotations[:, :2]) @ np.full(3, s.geometry.edge / 2)
+        radii = np.abs(s.rotations[:, :2]) @ s.geometry.side_half
         travel = max(0.0, 0.0215 - s.guide_gap)
         end = s.centers[:, :2] - s.geometry.center + np.outer([-travel, travel], s.axis[:2])
         aligned_radius = s.geometry.edge / 2 * np.abs(s.axis).sum()
@@ -696,6 +694,7 @@ class ContactGuide:
         self.retry = False
         self.retract = False
         self.blocked_steps = 0
+        self.stuck_steps = 0
         self.edge_loads = 0
         self.last_height = None
 
@@ -705,11 +704,12 @@ class ContactGuide:
         # 推拨判据按可执行的横向步长折算，低速时需先走完进入侧壁前的空行程。
         travel_ticks = c.push_step_m / 0.00045
         h = s.guide_height
+        load = abs(s.wrench[2]) if c.magnitude_only else s.wrench[2]
         # 推拨位移只是估计。回正后以低速试插的轴向载荷与实际下降量复核。
         blocked = (
             self.opened
             and 0.038 < h < 0.0415
-            and s.wrench[2] > c.edge_n
+            and load > c.edge_n
             and self.last_height is not None
             and self.last_height - h < 0.0001 * ticks
         )
@@ -724,6 +724,7 @@ class ContactGuide:
             self.initial_gap = self.last_gap = s.gap
         stuck = (s.gap - self.initial_gap > 0.0005 and abs(s.wrench[0]) > c.stuck_n
                  and s.gap - self.last_gap < 0.00012 * travel_ticks)
+        self.stuck_steps = self.stuck_steps + ticks if stuck and self.push else 0
         self.last_gap = s.gap
         # 长距离推拨后航向和滑移误差会累积，达到试插宽度即先回正试探。
         long_push = self.push and s.gap - self.initial_gap > 0.008 and s.guide_gap >= 0.0206
@@ -732,7 +733,7 @@ class ContactGuide:
         # 未知夹持高度可能让低边已触顶而名义高度始终略高于进入阈值。
         # 同一入口高度带内反复承载后转入限速横拨，抬离时清空计数。
         if not (self.push or self.opened or self.retract) and 0.04045 <= h < 0.0412:
-            self.edge_loads += ticks * int(s.wrench[2] > c.edge_n)
+            self.edge_loads += ticks * int(load > c.edge_n)
         else:
             self.edge_loads = 0
         self.push = not self.opened and (h < 0.04045 or self.edge_loads >= 3 or self.push and h < 0.0412)
@@ -743,7 +744,7 @@ class ContactGuide:
         # 按每步最大拨动量外推。临近开口目标时避免换到余量更小的一侧。
         predicted_loss = closing * max(0.0, 0.0215 - s.guide_gap) / c.push_step_m
         switch = risk and (predicted_loss > margins[i] or margins[1 - i] > margins[i])
-        if self.push and (self.stalled >= 14 or switch or stuck) and not self.retry:
+        if self.push and (self.stalled >= 14 or switch or self.stuck_steps >= 8) and not self.retry:
             # 接近边界或持续拨动仍无开口增量，先卸载、抬离，再从另一侧重新引导。
             self.retry = self.retract = True
         if self.retract:
@@ -752,22 +753,23 @@ class ContactGuide:
             self.direction *= -1
             self.retract = False
         # 仿真测点是腕部。真机在测点已知时预先变换到底面中心，未知时禁用力矩微调。
-        if c.moment_arm_m is not None:
+        if c.moment_arm_m is not None and not c.magnitude_only:
             moment = s.wrench[4] - c.moment_arm_m * s.wrench[0]
             retain = 0.5**ticks
             self.moment = retain * self.moment + (1 - retain) * moment
             if self.opened and 0.038 < h < 0.041 and s.wrench[2] > c.trim_n:
                 change = np.clip(0.035 * self.moment, -0.00032, 0.00032)
                 self.trim = np.clip(self.trim + ticks * change, -0.0018, 0.0018)
-        if self.blocked_steps >= 6:
+        if self.blocked_steps >= 12:
             # 估计已打开但仍顶住时，先卸载，再按当前力矩修正后的中心试插。
             self.blocked_steps = 0
             return np.array([0.0, 0.0, 0.0008, 0.0, 0.0, 0.0])
-        return guidance(s.tip, s.rotation, s.center, s.axis, s.guide_gap, s.wrench[2], s.reference - s.tcp,
-                        self, height_shift=s.geometry.edge - BLOCK[2])
+        lag = s.reference - s.tcp + s.command_offset - s.offset
+        return guidance(s.tip, s.rotation, s.center, s.axis, s.guide_gap, load, lag, self,
+                        height_shift=s.geometry.height - 0.040, reference_rotation=s.reference_rotation)
 
 
-def guidance(tip, rotation, center, axis, gap, load, lag, contact=None, *, height_shift=0.0):
+def guidance(tip, rotation, center, axis, gap, load, lag, contact=None, *, height_shift=0.0, reference_rotation=None):
     """开口不足时用一条底边引导入槽，避免水平压住两个顶面。"""
     h = tip[2] - height_shift
     desired = np.array([axis, [-axis[1], axis[0], 0.0], [0.0, 0.0, 1.0]]).T
@@ -787,9 +789,9 @@ def guidance(tip, rotation, center, axis, gap, load, lag, contact=None, *, heigh
             shift += 0.001
         error += sign * (shift if entered else -shift) * axis[:2]
     turn = rotation_vector(desired, rotation)
-    blocked = np.clip((load - (contact.settings.onset_n if contact else 0.15)) / 0.45, 0.0, 1.0)
+    c = contact.settings if contact else ContactSettings()
     # 参考滞后包含伺服尚未走完的距离。接近入口时提前刹车，受阻时卸载。
-    goal = 0.03995 if entered and np.linalg.norm(turn) > 0.02 and h > 0.038 else 0.001 - height_shift
+    goal = 0.03995 if entered and np.linalg.norm(turn) > 0.02 and h > 0.038 else BOTTOM_TARGET - height_shift
     if narrow:
         goal = 0.04
     if h > 0.04025 and not (contact and entered) and (np.linalg.norm(error) > 0.0004 or np.linalg.norm(turn) > 0.012):
@@ -802,8 +804,22 @@ def guidance(tip, rotation, center, axis, gap, load, lag, contact=None, *, heigh
         dz = max(dz, -0.00045)
         if abs(error @ axis[:2]) > 0.00035 or np.linalg.norm(turn) > 0.014:
             dz = np.clip(0.0403 - h - lag[2], -0.0002, 0.0004)
-    dz = (1.0 - blocked) * dz + 0.0005 * blocked
-    lateral = np.clip(0.55 * error - 0.30 * lag[:2], -0.0015, 0.0015)
+    # 轻触后逐渐减速，达到调节目标时停止下压，持续增载才逐渐上抬。
+    slow = np.clip((load - c.onset_n) / (c.trim_n - c.onset_n), 0., 1.)
+    relief = np.clip((load - c.trim_n) / (c.relief_n - c.trim_n), 0., 1.)
+    # 先匹配实际每帧可下发的位移，再缩放。否则低速真机会在大部分调节区间一直限幅。
+    dz = max(dz, -c.axial_step_m)
+    if dz < 0:
+        dz *= 1. - slow
+    if relief > 0:
+        dz = max(dz, min(0.0005, c.axial_step_m) * relief)
+    # 低跟随有多个周期的滞后。状态切换始终看实测姿态，增量扣除尚未执行完的参考量。
+    if reference_rotation is not None:
+        turn = rotation_vector(desired, reference_rotation)
+        error -= lag[:2]
+    elif not (narrow and entered):
+        error -= (0.30 / 0.55) * lag[:2]
+    lateral = np.clip(0.55 * error, -0.0015, 0.0015)
     if narrow and entered:
         lateral = np.clip(0.38 * error, -0.00045, 0.00045)
     return np.r_[lateral, dz, np.clip(0.42 * turn, -0.012, 0.012)]
@@ -891,7 +907,7 @@ class ContactHistory:
                 return np.r_[error - (s.reference - s.tcp)[:2], dz, turn]
             self.reobserved = bool(estimate.visible.all())
             self.look = 'return'
-            g.opened = s.gap >= 0.0206
+            g.opened = s.guide_gap >= 0.0206
             g.initial_gap = g.last_gap = g.best_gap = s.gap
             g.blocked_steps = g.stalled = 0
             g.trim = g.moment = 0.0
@@ -922,7 +938,7 @@ class ContactHistory:
             g.retract,
             margins / 0.002,
             initial_xy.ravel() / 0.005,
-            (estimate.initial_gap - 0.02) / 0.005,
+            (estimate.initial_gap - PEG[0]) / 0.005,
             estimate.visible,
             (now - estimate.last_seen) / 4.0,
             estimate.confidence,
@@ -940,36 +956,43 @@ class Sensors:
     centers: np.ndarray
     rotations: np.ndarray
     geometry: InsertionGeometry = InsertionGeometry()
+    reference_tool: np.ndarray | None = None
 
     def __post_init__(self):
         # 从本体与预夹持几何估计插入端，不读取仿真夹持滑移真值。
         self.rotation = self.tool @ DOWN
         self.offset = self.tool @ self.geometry.tip_tcp
+        self.command_offset = self.offset if self.reference_tool is None else self.reference_tool @ self.geometry.tip_tcp
+        self.reference_rotation = None if self.reference_tool is None else self.reference_tool @ DOWN
         self.tip = self.tcp + self.offset - [0., 0., self.geometry.table]
-        self.center, self.axis, self.gap, self.yaw = slot(self.centers, self.rotations, self.geometry.edge)
+        self.lowest, self.highest = bottom_clearances(self.tip[2], self.rotation, self.geometry.peg)
+        self.center, self.axis, self.gap, self.yaw = slot(
+            self.centers, self.rotations, self.geometry.edge, height=self.geometry.height
+        )
         # 入口控制律沿用 40 mm 高、20 mm 宽的基准，实际深度和间隙始终保留实测值。
-        self.guide_height = self.tip[2] - (self.geometry.edge - BLOCK[2])
-        self.guide_gap = self.gap - (self.geometry.peg[0] - PEG[0])
+        self.guide_height = self.tip[2] - (self.geometry.height - 0.040)
+        self.guide_gap = self.gap - (self.geometry.peg[0] - 0.020)
 
     @cached_property
     def base(self):
         """原版无状态控制。启用历史时由 ContactHistory 写入同帧的接触动作。"""
         return guidance(
-            self.tip, self.rotation, self.center, self.axis, self.gap, self.wrench[2], self.reference - self.tcp
+            self.tip, self.rotation, self.center, self.axis, self.guide_gap, self.wrench[2], self.reference - self.tcp,
+            height_shift=self.geometry.height - 0.040
         )
 
     def encode(self, previous):
         h = self.tip[2]
         obs = np.r_[
             (self.center[:2] - self.tip[:2]) / 0.003,
-            h / 0.04,
-            (h - 0.04) / 0.005,
-            (self.gap - 0.02) / 0.005,
+            h / self.geometry.height,
+            (h - self.geometry.height) / 0.005,
+            (self.gap - self.geometry.peg[0]) / 0.005,
             self.yaw / 0.15,
             self.rotation[:2, 2] / 0.05,
             self.rotation[1, 0] / 0.15,
             ((self.centers[:, :2] - CENTER - [[-SPACING / 2, 0.0], [SPACING / 2, 0.0]]) / 0.005).ravel(),
-            (self.width - 0.04) / 0.001,
+            (self.width - self.geometry.peg[1]) / 0.001,
             self.wrench / [0.5, 0.5, 0.8, 0.12, 0.12, 0.03],
             (self.reference - self.tcp) / 0.004,
             self.base / SCALE,
@@ -998,10 +1021,10 @@ def decode(action, sensors):
 def potential(poses):
     rotations = matrices(poses[:, 3:])
     tip = poses[0, :3] - rotations[0, :, 2] * (PEG[2] / 2)
-    center, _, gap, _ = slot(poses[1:, :3], rotations[1:])
+    center, _, gap, _ = slot(poses[1:, :3], rotations[1:], height=BLOCK[2])
     align = np.linalg.norm(tip[:2] - center[:2])
     tilt = np.linalg.norm(rotations[0, :2, 2])
-    return 250 * (0.05 - max(tip[2] - TABLE, 0.001)) - 250 * align - 3 * tilt + 500 * min(gap - 0.0205, 0.0)
+    return 250 * (START_HEIGHT - max(tip[2] - TABLE, BOTTOM_TARGET)) - 250 * align - 3 * tilt + 500 * min(gap - PEG[0] - 0.0005, 0.0)
 
 
 def reward(progress, wrench, margin, action, previous, reason):
@@ -1084,7 +1107,7 @@ class InsertionEnv(gym.Env):
         self.initial = sample_sides(self.np_random, self.level)
         # 仅训练时一半回合优先采样近距离布置，仍满足原 S5 范围和边界。
         if self.focus_contact and self.level == 5 and self.np_random.random() < 0.5:
-            while self.initial[1, 0] - self.initial[0, 0] > 0.059:
+            while self.initial[1, 0] - self.initial[0, 0] > BLOCK[0] + PEG[0]:
                 self.initial = sample_sides(self.np_random, self.level)
         r = self.robot
         self.difficulty = self.next_difficulty
@@ -1186,8 +1209,8 @@ class InsertionEnv(gym.Env):
 
 def contract(config):
     return dict(
-        task='insertion_v3',
-        guide='contact_travel_v2',
+        task='insertion_v4',
+        guide='contact_travel_v3',
         fields=[list(f) for f in fields(config.history_steps)],
         frame=[list(f) for f in FRAME_FIELDS],
         history_steps=config.history_steps,
@@ -1196,7 +1219,7 @@ def contract(config):
         motion_scale=SCALE.tolist(),
         scene=file_sha256(INSERTION_SCENE),
         calibration=file_sha256(DEFAULT_CALIBRATION),
-        support='two_8mm_rails',
+        support='solid_nylon', peg_m=list(PEG), side_m=list(BLOCK), tip_tcp_m=[0., 0., TIP_OFFSET],
         observation_mode=config.observation_mode,
         control_period=config.control_period,
         observation_tcp=list(OBSERVATION_TCP),

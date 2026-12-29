@@ -265,6 +265,7 @@ class OrangeCubeDetector:
         mask = orange_mask(frame.rgb, low, high)
         for low, high in ranges:
             mask |= orange_mask(frame.rgb, low, high)
+        self.hsv_mask = mask
         n, labels, stats, centroids = cv2.connectedComponentsWithStats(mask)
         self.mask = np.zeros_like(mask)
         if n <= 1:
@@ -337,42 +338,106 @@ class OrangeCubeDetector:
 class UprightCubeDetector(OrangeCubeDetector):
     """由基座系顶面估计正立方块，支持桌面内旋转和斜视。"""
 
-    def detect(self, frame, *, top_z_bounds_m=None):
+    def _insertion_rectangle(self, frame, uv, top_z):
+        """分离同色侧壁。深度有孔洞时，完整色块也须通过同一组顶面几何检查。"""
         import cv2
 
-        component = self._component(frame)
-        if component is None:
+        surface = np.zeros_like(self.mask)
+        surface[uv[:, 1], uv[:, 0]] = 255
+        surface = cv2.morphologyEx(surface, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        fits = []
+        for name, mask, size in (('top', surface, 3), ('color', self.mask, 5)):
+            clean = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((size, size), np.uint8))
+            contours, _ = cv2.findContours(clean, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if not contours:
+                continue
+            outline = _project_top(frame, max(contours, key=cv2.contourArea), top_z)
+            if outline is None:
+                continue
+            outline = outline.astype(np.float32)
+            rect = cv2.minAreaRect(outline)
+            w, h = rect[1]
+            fill = cv2.contourArea(outline) / max(w * h, 1e-12)
+            error = max(abs(w - self.edge_m), abs(h - self.edge_m))
+            self.diagnostics[name] = dict(size_mm=[round(w * 1000, 2), round(h * 1000, 2)], fill=round(fill, 3))
+            if error <= 0.10 * self.edge_m and fill >= 0.8:
+                fits.append((error, name, rect))
+        if not fits:
             return None
+        _, self.diagnostics['fit'], rect = min(fits, key=lambda x: x[0])
+        return rect
+
+    def detect(self, frame, *, top_z_bounds_m=None, height_m=None):
+        import cv2
+
+        def reject(reason, detail):
+            stats.update(reason=reason, detail=detail)
+            return None
+
+        component = self._component(frame)
+        self.diagnostics = stats = dict(hsv_px=cv2.countNonZero(self.hsv_mask),
+                                        component_px=cv2.countNonZero(self.mask))
+        if component is None:
+            return reject('HSV 连通域不足', f"总计 {stats['hsv_px']} px，最大连通域 "
+                                       f"{stats['component_px']}/{self.minimum_pixels} px")
         v, u, centroid = component
         depth = frame.depth_m[v, u]
         valid = np.isfinite(depth) & (depth > 0.02) & (depth < 3.0)
-        if valid.sum() < self.minimum_pixels:
-            return None
+        stats['depth_px'] = int(valid.sum())
+        if stats['depth_px'] < self.minimum_pixels:
+            return reject('有效深度不足', f"{stats['depth_px']}/{len(u)} px 有深度，至少需 {self.minimum_pixels} px")
         # 排除轮廓处误对齐的远处深度，再在基座 Z 轴寻找水平面的稠密支持。
         median = np.median(depth[valid])
         valid &= abs(depth - median) < 2 * self.edge_m
-        points = backproject(frame, np.c_[u[valid], v[valid]])
+        uv = np.c_[u[valid], v[valid]]
+        if len(uv) < self.minimum_pixels:
+            return reject('深度离群点过多', f'去除离群点后 {len(uv)}/{self.minimum_pixels} px')
+        points = backproject(frame, uv)
         min_support = max(self.minimum_pixels, 0.17 * len(points))
         if top_z_bounds_m is not None:
             low, high = top_z_bounds_m
-            points = points[(points[:, 2] >= low) & (points[:, 2] <= high)]
-        if len(points) < self.minimum_pixels:
-            return None
+            inside = (points[:, 2] >= low) & (points[:, 2] <= high)
+            stats['height_px'] = int(inside.sum())
+            stats['median_z_mm'] = round(float(np.median(points[:, 2])) * 1000, 2)
+            points, uv = points[inside], uv[inside]
+            if len(points) < self.minimum_pixels:
+                return reject('顶面高度范围内点数不足', f"{len(points)}/{self.minimum_pixels} px，"
+                              f"色块 Z 中位数 {stats['median_z_mm']} mm，预期顶面 {low*1000:.1f}～{high*1000:.1f} mm")
         band = max(0.0015, 0.08 * self.edge_m)
         heights = np.sort(points[:, 2])
         end = np.searchsorted(heights, heights + 2 * band, side='right')
         counts = end - np.arange(len(heights))
         strong = np.flatnonzero(counts >= max(min_support, 0.75 * np.max(counts)))
         if not len(strong):
-            return None
+            return reject('顶面深度不集中', f'最密高度层 {counts.max()} px，至少需 {int(np.ceil(min_support))} px')
         # 选高处有充分支持的薄层，减少把侧面下部误作水平顶面的情况。
         above = heights[strong[-1]]
         top = points[(points[:, 2] >= above) & (points[:, 2] <= above + 2 * band)]
-        xy, sides, angle_deg = cv2.minAreaRect(top[:, :2].astype(np.float32))
+        stats['top_px'] = len(top)
+        height = self.edge_m if height_m is None else height_m
+        if height_m is not None and top_z_bounds_m is not None:
+            if len(top) < 0.4 * len(u):
+                return reject('顶面覆盖不足', f'{len(top)}/{len(u)} px，要求至少 40%')
+            # 用实测高度筛出顶面像素，再按已知平面投影，避免斜视时把侧壁也摊到顶面。
+            surface = uv[points[:, 2] >= np.median(heights) - band / 2]
+            rect = self._insertion_rectangle(frame, surface, np.mean(top_z_bounds_m))
+            if rect is None:
+                dimensions = []
+                for key, label in (('top', '顶面'), ('color', '色块')):
+                    if key in stats:
+                        w, h = stats[key]['size_mm']
+                        dimensions.append(f"{label} {w:g}×{h:g} mm，填充 {stats[key]['fill']:.0%}")
+                if not dimensions:
+                    return reject('无法提取顶面轮廓', '清理后无可投影的连通轮廓')
+                dimensions.append(f'要求 {self.edge_m*1000:g} mm ±10%，填充至少 80%')
+                return reject('轮廓尺寸或填充不符', '，'.join(dimensions))
+            xy, sides, angle_deg = rect
+        else:
+            xy, sides, angle_deg = cv2.minAreaRect(top[:, :2].astype(np.float32))
         # 斜视或遮挡导致有效顶面太窄时保留 HSV Mask，不输出未经几何约束的位置。
         if min(sides) < 0.55 * self.edge_m or max(sides) > 1.30 * self.edge_m:
-            return None
-        center = np.r_[xy, np.median(top[:, 2]) - self.edge_m / 2]
+            return reject('顶面尺寸不符', f'{sides[0]*1000:.1f}×{sides[1]*1000:.1f} mm')
+        center = np.r_[xy, np.median(top[:, 2]) - height / 2]
         confidence = min(1.0, len(top) / 40) * min(1.0, min(sides) / (0.85 * self.edge_m))
         return CubeMeasurement(
             center,
@@ -438,6 +503,19 @@ class VisualTracker:
         )
 
 
+def _project_top(frame, contour, top_z_m):
+    import cv2
+
+    distortion = np.asarray(frame.distortion) if frame.distortion else None
+    rays = cv2.undistortPoints(contour.astype(np.float64), frame.intrinsics, distortion).reshape(-1, 2)
+    optical = frame.camera_to_base
+    rays_base = np.c_[rays, np.ones(len(rays))] @ optical[:3, :3].T
+    if not np.isfinite(top_z_m) or top_z_m >= optical[2, 3] or np.any(rays_base[:, 2] >= -1e-6):
+        return None
+    distance = (top_z_m - optical[2, 3]) / rays_base[:, 2]
+    return optical[:2, 3] + distance[:, None] * rays_base[:, :2]
+
+
 def cube_outline_yaw(frame, mask, top_z_m, edge_m):
     """将 HSV 外轮廓投到实测顶面，用四边共同确定固定俯视的对夹方向。"""
     import cv2
@@ -454,15 +532,9 @@ def cube_outline_yaw(frame, mask, top_z_m, edge_m):
     if not 0.8 * area <= cv2.contourArea(polygon) <= 1.2 * area:
         return None
 
-    pixels = polygon.astype(np.float64)
-    distortion = np.asarray(frame.distortion) if frame.distortion else None
-    rays = cv2.undistortPoints(pixels, frame.intrinsics, distortion).reshape(-1, 2)
-    optical = frame.camera_to_base
-    rays_base = np.c_[rays, np.ones(len(rays))] @ optical[:3, :3].T
-    if not np.isfinite(top_z_m) or top_z_m >= optical[2, 3] or np.any(rays_base[:, 2] >= -1e-6):
+    xy = _project_top(frame, polygon, top_z_m)
+    if xy is None:
         return None
-    distance = (top_z_m - optical[2, 3]) / rays_base[:, 2]
-    xy = optical[:2, 3] + distance[:, None] * rays_base[:, :2]
     sides = np.roll(xy, -1, axis=0) - xy
     lengths = np.linalg.norm(sides, axis=1)
     if not np.isfinite(lengths).all() or np.any(lengths < 0.70 * edge_m) or np.any(lengths > 1.30 * edge_m):

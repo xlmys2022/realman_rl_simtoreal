@@ -1,0 +1,198 @@
+{
+  "schema": 1,
+  "started_at_utc": "2026-12-28T08:14:25.898776+00:00",
+  "status": "read_only",
+  "stages": [
+    {
+      "stage": "insertion_read_only",
+      "monotonic_s": 3128.090941774,
+      "period_ms": 100,
+      "pose_stream_read_only": true,
+      "identity": {
+        "model": "RML63II-6FB",
+        "arm_model_value": 3,
+        "force_type_value": 3,
+        "arm_dof": 6,
+        "controller_generation": 3
+      },
+      "frames": {
+        "work": {
+          "name": "Base",
+          "pose": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload": 0.0,
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "tool": {
+          "name": "Grip_plus",
+          "pose": [
+            0.0,
+            0.0,
+            0.256,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload": 0.906,
+          "x": 10.0,
+          "y": 44.0,
+          "z": 204.0
+        }
+      },
+      "software": {
+        "product_version": "RML63-6FB",
+        "algorithm_info": {
+          "version": "1.6.4-17b1acec"
+        },
+        "ctrl_info": {
+          "build_time": "2026/12/15 10:32:25",
+          "version": "V1.7.6-5f33155"
+        },
+        "dynamic_info": {
+          "model_version": "2"
+        },
+        "plan_info": {
+          "build_time": "2026/12/15 10:32:47",
+          "version": "V1.7.6-21a1e4b"
+        }
+      },
+      "collision_stage": 4,
+      "trajectory": 0,
+      "jaw": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 587,
+        "force_g": 2044,
+        "temperature_c": 24,
+        "mode": 6,
+        "error": 0,
+        "timestamp_s": 3128.0838243605003
+      },
+      "pose": [
+        0.369733,
+        -0.18983,
+        0.209006,
+        -3.129,
+        0.007,
+        -1.533
+      ],
+      "joint_deg": [
+        -27.8700008392334,
+        14.012999534606934,
+        58.40299987792969,
+        0.7770000100135803,
+        107.19000244140625,
+        -119.76699829101562
+      ],
+      "T_base_flange": [
+        [
+          0.0372000025936922,
+          -0.9992344426751876,
+          0.01211149778667981,
+          0.3666416967600036
+        ],
+        [
+          -0.9992774411534261,
+          -0.03710160395137984,
+          0.008250247638472924,
+          -0.19194223426481707
+        ],
+        [
+          -0.007794575606822384,
+          -0.012409655750358562,
+          -0.9998926167520527,
+          0.46498173669769427
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "T_base_tcp": [
+        [
+          0.0372000025936922,
+          -0.9992344426751876,
+          0.01211149778667981,
+          0.36974224019339363
+        ],
+        [
+          -0.9992774411534261,
+          -0.03710160395137984,
+          0.008250247638472924,
+          -0.18983017086936801
+        ],
+        [
+          -0.007794575606822384,
+          -0.012409655750358562,
+          -0.9998926167520527,
+          0.20900922680916878
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "calibration": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26"
+    },
+    {
+      "stage": "wrist",
+      "monotonic_s": 3144.288860715,
+      "camera": {
+        "width": 640,
+        "height": 480,
+        "color_fps": 30,
+        "depth_fps": 30,
+        "intrinsics": [
+          [
+            605.1117553710938,
+            0.0,
+            303.91363525390625
+          ],
+          [
+            0.0,
+            605.1603393554688,
+            248.02447509765625
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "color_distortion_model": "inverse_brown_conrady",
+        "color_distortion_coefficients": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rectified": false,
+        "nominal_z16_units_m": 0.0010000000474974513,
+        "serial": "152122072347",
+        "device": "RealSense D435"
+      }
+    }
+  ],
+  "stage": "wrist",
+  "finished_at_utc": "2026-12-28T08:14:50.210619+00:00",
+  "events": {
+    "monitor": 160,
+    "rgbd": 12
+  },
+  "pair_latency": null,
+  "arm_ack_latency": null,
+  "jaw_ack_latency": null
+}

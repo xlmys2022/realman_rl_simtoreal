@@ -69,7 +69,7 @@ def analyze(site, initial, groups):
         failures.append('剩余噪声过大，无法区分接触和无接触')
     if np.linalg.norm(repeat[:3]) >= site.force['onset_n'] or np.linalg.norm(repeat[3:]) >= site.force['max_torque_nm'] / 2:
         failures.append('回到起点后零偏变化过大')
-    if max(site.force['stuck_n'], site.force['trim_n']) >= site.force['max_force_n']:
+    if max(site.force['stuck_n'], site.force['relief_n']) >= site.force['max_force_n']:
         failures.append('接触判断值必须低于过载保护')
     return dict(status='force_test_failed' if failures else 'force_test_passed', failures=failures,
                 signature=force_signature(site), angles_deg=ANGLES, poses=stats, return_delta=repeat.tolist(),

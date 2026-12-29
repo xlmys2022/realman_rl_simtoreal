@@ -939,7 +939,8 @@ class ToolForce:
     def for_guide(self):
         # 接触状态机约定受阻为正 Fz。只换力矩参考点，不将工具轴误转到 Base。
         cfg = self.site.force
-        w = self.filtered * cfg['contact_sign']
+        # 绝对值模式仅在控制律中取 |Fz|，否则记录/旋转后的力矢量会失真。
+        w = self.filtered.copy() if cfg['contact_sign'] == 'magnitude' else self.filtered * cfg['contact_sign']
         origin = cfg['measurement_origin_tcp_m']
         if origin is None:
             return w
@@ -966,8 +967,9 @@ class PoseStream:
         self.site = site = guard.site
         self.period = site.period
         self.gripper = RealManGripper(arm)
-        self.jaw_raw = initial_jaw.opening_raw
-        self.monitor = MotionSpeedMonitor(site.motion.max_linear_speed_m_s, site.servo['joint_speed_deg_s'])
+        self.initial_jaw = initial_jaw
+        self.travel_axis = None  # 仅对预检过的定姿直线分别限制沿程滞后和横向偏差
+        self.monitor = MotionSpeedMonitor(site.servo['contact_speed_m_s'], site.servo['joint_speed_deg_s'])
         self.snapshot = snap = guard.snapshot
         self.reference, self.orientation = snap.tcp.copy(), snap.rotation.copy()
         self.qref = np.deg2rad(snap.state.joint_deg)
@@ -977,6 +979,7 @@ class PoseStream:
         self.recent = deque(maxlen=1 + int(np.ceil(0.15 / self.period)))
         self.next_collision = 0.
         self.attempted = self.confirmed = self.fresh = False
+        self.stop_requested = False
         self.step = np.zeros(6)
         self.force = ToolForce(site)
         self.contact = False
@@ -991,33 +994,62 @@ class PoseStream:
             # 即使发送调用本身抛错也必须尝试止停。不能仅凭轨迹枚举确认透传已停止。
             try:
                 if exc is not None:
-                    self.arm.stop_motion()
+                    self.request_stop()
                 self.verify_stop()
                 if exc is None and self.arm._connection.event_failure:
                     raise MotionSafetyError('止停时收到透传失败事件')
             except BaseException as stop_error:
                 if exc is None:
                     try:
-                        self.arm.stop_motion()
+                        self.request_stop()
                     except Exception:
                         pass
+                self.log.record('stop_unconfirmed', error=str(stop_error), original_error=str(exc))
                 raise MotionSafetyError(f'止停未确认，请立即使用现场急停 · {stop_error} · {exc}') from stop_error
 
+    def request_stop(self):
+        """停止下发，保留读回、过载检查和退出时的独立停稳确认。"""
+        if self.stop_requested:
+            return
+        start = monotonic()
+        try:
+            self.arm.stop_motion()
+        except BaseException as error:
+            self.log.record('stop_request_failed', latency_s=monotonic() - start, error=str(error))
+            raise
+        self.stop_requested = True
+        self.confirmed = False
+        # SDK 返回成功仅表示请求成功，机械臂是否停下由独立回读判断。
+        self.log.record('stop_ack', latency_s=monotonic() - start)
+
+    def _jaw_width(self, jaw):
+        # 初始读数在人工确认前固定，避免逐帧更新基准掩盖缓慢滑移。
+        return self.site.jaw_width(jaw, self.initial_jaw.opening_raw, self.initial_jaw.force_g)
+
     def verify_stop(self):
-        deadline = monotonic() + 0.8
-        anchor = None
+        start = monotonic()
+        deadline = start + 0.8
+        anchor = trajectory = None
+        quiet = 0.
         while monotonic() < deadline:
             state = self.arm.read_state()
-            self.site.jaw_width(self.gripper.read_state(), self.jaw_raw)
+            jaw = self.gripper.read_state()
+            self._jaw_width(jaw)
             if any(state.error_codes):
                 raise MotionSafetyError(f'止停时控制器报错 {state.error_codes}')
-            if anchor is None or abs(state.joint_deg - anchor.joint_deg).max() > 0.015:
+            change = None if anchor is None else float(abs(state.joint_deg - anchor.joint_deg).max())
+            if change is None or change > 0.015:
                 anchor = state
-            elif state.timestamp_s - anchor.timestamp_s >= 0.15 and self.arm.read_trajectory() == 0:
+            quiet = state.timestamp_s - anchor.timestamp_s
+            trajectory = self.arm.read_trajectory() if quiet >= 0.15 else None
+            self.log.record('stop_check', elapsed_s=monotonic() - start, joint_deg=state.joint_deg.tolist(),
+                            joint_delta_deg=change, quiet_s=quiet, trajectory=trajectory, jaw=asdict(jaw))
+            if quiet >= 0.15 and trajectory == 0:
                 self.log.record('stop_confirmed', joint_deg=state.joint_deg.tolist())
                 return
             sleep(0.02)
-        raise HardwareTimeout('未读到连续静止反馈')
+        reason = f'轨迹状态仍为 {trajectory}' if trajectory is not None else f'连续静止仅 {quiet:.3f}/0.15 秒'
+        raise HardwareTimeout(f'0.8 秒内未确认止停 · {reason}')
 
     def confirm(self, action, details):
         self.arm.require_motion_enabled()
@@ -1025,8 +1057,8 @@ class PoseStream:
         if missing:
             raise MotionSafetyError(f'持物运动缺少参数 {missing}')
         self.arm._confirm_motion(action, dict(**details, period_ms=self.period * 1000,
-                                             workspace_m=[self.site.motion.workspace_min_m,
-                                                          self.site.motion.workspace_max_m],
+                                             tcp_outer_bounds_m=[self.site.motion.workspace_min_m,
+                                                                 self.site.motion.workspace_max_m],
                                              max_speed_m_s=self.site.motion.max_linear_speed_m_s,
                                              angular_speed_deg_s=self.site.servo['angular_speed_deg_s']))
         require_grip_plus(self.arm)
@@ -1036,7 +1068,7 @@ class PoseStream:
                 or not np.array_equal(live.joint_low, self.snapshot.joint_low)
                 or not np.array_equal(live.joint_high, self.snapshot.joint_high)):
             raise MotionSafetyError('现场确认期间控制器保护条件变化')
-        self.site.jaw_width(self.gripper.read_state(), self.jaw_raw)
+        self._jaw_width(self.gripper.read_state())
         self.arm._connection.set_receive_timeout(min(self.arm.timeout_ms, round(1000 * self.period)))
         self.confirmed = True
 
@@ -1059,18 +1091,28 @@ class PoseStream:
             raise MotionSafetyError('工具系六维力连续 0.5 秒无变化')
         skew = sum(window) * 0.5 - state.timestamp_s
         if not 0 <= skew <= self.period / 2:
-            raise HardwareTimeout('位姿与力回读时间差过大')
+            raise HardwareTimeout(f'位姿与力回读时间差 {skew*1000:.1f} ms，允许 0～{self.period*500:g} ms')
         jaw = self.gripper.read_state()
-        width = self.site.jaw_width(jaw, self.jaw_raw)
+        width = self._jaw_width(jaw)
         if start >= self.next_collision:
             if self.arm.read_collision_stage() != snap.collision_stage:
                 raise MotionSafetyError('碰撞保护发生变化')
             self.next_collision = start + 0.25
         if self.arm._connection.event_failure:
             raise MotionSafetyError('透传期间收到轨迹失败事件')
-        self.monitor.observe(state, tcp)
+        self.monitor.linear_limit_m_s = (self.site.motion.max_linear_speed_m_s if self.travel_axis is not None
+                                         else self.site.servo['contact_speed_m_s'])
+        try:
+            self.monitor.observe(state, tcp)
+        except MotionSafetyError as error:
+            # 常规 feedback 在检查通过后才写入，单独保留导致止停的那一帧。
+            self.log.record('speed_trip', error=str(error), joint_deg=state.joint_deg.tolist(),
+                            tcp_base_m=tcp.tolist(), reference_m=self.reference.tolist(),
+                            speed_m_s=self.monitor.linear_speed_m_s, speed_limit_m_s=self.monitor.linear_limit_m_s,
+                            speed_window_s=self.monitor.span_s, jaw=asdict(jaw), external_tool=external.tolist())
+            raise
         self.guard.update(width)
-        fk, rot = self.guard.check(np.deg2rad(state.joint_deg), contact=self.contact)
+        fk, rot = self.guard.check(np.deg2rad(state.joint_deg), contact=self.contact, feedback=True)
         if np.linalg.norm(tcp - fk) > 0.001 or np.linalg.norm(rotation_vector(rot, tool)) > 0.005:
             raise MotionSafetyError('碰撞模型与实测 TCP 不一致')
         lag, angular_lag = self.check_lag(tcp, tool, self.reference, self.orientation)
@@ -1078,8 +1120,11 @@ class PoseStream:
         if self.last is not None:
             dt = state.timestamp_s - self.last.state.timestamp_s
             angle = np.linalg.norm(rotation_vector(tool, self.last.rotation))
-            if not 0 < dt < self.period * 2 or angle > self.site.angular_speed * dt + 0.001:
-                raise MotionSafetyError('实测周期或角速度异常')
+            if not 0 < dt < self.period * 2:
+                raise HardwareTimeout(f'透传反馈周期异常 · {1000*dt:.1f} ms')
+            if angle > self.site.angular_speed * dt + 0.001:
+                raise MotionSafetyError(f'实测角速度超限 · {np.rad2deg(angle/dt):.2f}/'
+                                        f'{np.rad2deg(self.site.angular_speed):g}°/s')
             # 在短窗内评估停稳，避免把静止关节的量化跳动当成持续运动。
             anchor = self.recent[0]
             span = state.timestamp_s - anchor.state.timestamp_s
@@ -1091,26 +1136,38 @@ class PoseStream:
         raw, filtered = self.force.update(tool, external, compensate=self.contact)
         latency = monotonic() - start
         self.log.record('feedback', pair_latency_s=latency, dt_s=dt, skew_s=skew, force_window_s=window,
-                        lag_m=lag, angular_lag_deg=angular_lag,
+                        speed_m_s=self.monitor.linear_speed_m_s, speed_window_s=self.monitor.span_s,
+                        lag_m=lag, angular_lag_deg=angular_lag, still=bool(still),
+                        along_lag_m=None if self.travel_axis is None else float((self.reference - tcp) @ self.travel_axis),
                         arm_window_s=[state.request_start_s, state.request_end_s], jaw=asdict(jaw), width_m=width,
                         tcp_base_m=tcp.tolist(), tool_base=tool.tolist(), joint_deg=state.joint_deg.tolist(),
                         channels={k:v.tolist() for k,v in channels.items()}, corrected_tool=raw.tolist(),
                         filtered_tool=filtered.tolist())
         limits = self.site.force
         for value in (external - self.force.bias, raw, filtered):
-            if (np.linalg.norm(value[:3]) >= limits['max_force_n']
-                    or np.linalg.norm(value[3:]) >= limits['max_torque_nm']):
-                raise MotionSafetyError('持物外力或力矩超限')
+            force, torque = np.linalg.norm(value[:3]), np.linalg.norm(value[3:])
+            if force >= limits['max_force_n'] or torque >= limits['max_torque_nm']:
+                raise MotionSafetyError(f"持物外力或力矩超限 · {force:.2f}/{limits['max_force_n']:g} N，"
+                                        f"{torque:.3f}/{limits['max_torque_nm']:g} N·m")
         if latency >= self.period:
-            raise HardwareTimeout('透传回读超出周期')
+            raise HardwareTimeout(f'透传回读超出周期 · {1000*latency:.1f}/{1000*self.period:g} ms')
         self.fresh = True
         return sample
 
     def check_lag(self, p, r, target, tool):
-        lag = float(np.linalg.norm(target - p))
+        delta = target - p
+        lag = float(np.linalg.norm(delta))
         turn = float(np.rad2deg(np.linalg.norm(rotation_vector(tool, r))))
-        if lag > self.site.motion.max_path_error_m or turn > self.site.servo['max_angular_lag_deg']:
-            raise MotionSafetyError('位姿透传跟踪误差超限')
+        # 只扣除沿当前线段、尚未走完的正向距离。反向超前、偏离直线和接触段仍受原限值约束。
+        if self.travel_axis is not None:
+            along = max(0., delta @ self.travel_axis)
+            if along > self.site.servo['approach_lead_m']:
+                raise MotionSafetyError(f"空程沿线滞后 {along*1000:.2f}/{self.site.servo['approach_lead_m']*1000:g} mm")
+            delta = delta - along * self.travel_axis
+        error = np.linalg.norm(delta)
+        if error > self.site.motion.max_path_error_m or turn > self.site.servo['max_angular_lag_deg']:
+            raise MotionSafetyError(f'透传路径误差 {error*1000:.2f}/{self.site.motion.max_path_error_m*1000:g} mm，'
+                                    f"角误差 {turn:.3f}/{self.site.servo['max_angular_lag_deg']:g}°")
         return lag, turn
 
     def send(self, dp, dr):
@@ -1118,16 +1175,33 @@ class PoseStream:
             raise MotionSafetyError('透传前必须确认并获取新鲜反馈')
         self.fresh = False
         site, sample = self.site, self.last
-        speed = site.servo['contact_speed_m_s'] if self.contact else site.motion.max_linear_speed_m_s
+        # 上限用于保护。按与超速检查相同的实测速率调节进给，给低跟随追赶留出余量。
+        cruise = site.servo['contact_cruise_m_s' if self.contact else 'approach_cruise_m_s']
+        excess = max(0., self.monitor.linear_speed_m_s - cruise)
+        speed = max(.5 * cruise, cruise - .5 * excess)
         step = min(site.motion.max_step_m, speed * self.period)
-        turn = site.angular_speed * self.period
+        # 为低跟随的到位波动预留速度余量。实测角速度保护仍按现场上限执行。
+        turn = site.angular_speed * self.period * 0.5
         # 同比例缩放位移和转角，避免只截断围绕插入端旋转所需的 TCP 补偿。
         scale = max(1., np.linalg.norm(dp) / step, np.linalg.norm(dr) / turn)
         request = np.r_[dp, dr] / scale
         change = request - self.step
-        self.step += change / max(1., 2 * np.linalg.norm(change[:3]) / step, 2 * np.linalg.norm(change[3:]) / turn)
+        ramp = 5 if self.travel_axis is not None else 2
+        self.step += change / max(1., ramp * np.linalg.norm(change[:3]) / step, 2 * np.linalg.norm(change[3:]) / turn)
+        if self.contact and self.step[2] < request[2]:
+            self.step[:] = request  # 力反馈要求减速或退让时，不继续累计向下的指令
         if not self.contact and scale == 1:
             self.step[:] = request  # 已进入最后一步，禁止越过预检端点
+        # 按剩余跟随余量连续缩短单步，避免清零后反复起步。向已测位置收回的指令始终允许。
+        lag = self.reference - sample.tcp
+        if self.travel_axis is not None:
+            before, after = lag @ self.travel_axis, (lag + self.step[:3]) @ self.travel_axis
+            budget = 0.95 * site.servo['approach_lead_m']
+        else:
+            before, after = np.linalg.norm(lag), np.linalg.norm(lag + self.step[:3])
+            budget = 0.95 * site.motion.max_path_error_m
+        if after > max(before, budget):
+            self.step *= max(0., budget - before) / (after - before)
         point = self.reference + self.step[:3]
         rotation = rotation_matrix(self.step[3:]) @ self.orientation
         self.check_lag(sample.tcp, sample.rotation, point, rotation)
@@ -1142,7 +1216,7 @@ class PoseStream:
         # 周期前段读反馈和求解，固定时隙下发。计算偏晚时不压缩下一帧追赶。
         slot = self.next_read - 0.35 * self.period
         if self.last_sent is not None:
-            slot = max(slot, self.last_sent + 0.9 * self.period)
+            slot = max(slot, self.last_sent + self.period)
         sleep(max(0., slot - monotonic()))
         now = monotonic()
         if now >= self.next_read or now - sample.state.request_start_s >= self.period:
@@ -1156,31 +1230,56 @@ class PoseStream:
         self.reference, self.orientation, self.quat, self.qref = point, rotation, quat, q
         if monotonic() >= self.next_read:
             raise HardwareTimeout('透传发送超时')
+        # 偶发慢回读时整体后移下一帧，不压缩发令间隔，也不放宽本帧新鲜度检查。
+        self.next_read = max(self.next_read, now + 0.35 * self.period)
 
     def move(self, target):
-        """低速到达一个预检位姿，实际反馈连续停稳后返回。"""
+        """按实测进展监控行程。参考到达终点后才开始计停稳时间。"""
         position, rotation = target
-        start, settled = monotonic(), None
-        speed = min(self.site.motion.max_linear_speed_m_s, self.site.motion.max_step_m / self.period)
-        duration = max(np.linalg.norm(position - self.reference) / speed,
-                       np.linalg.norm(rotation_vector(rotation, self.orientation)) / self.site.angular_speed)
-        while monotonic() - start < max(self.site.motion.completion_timeout_s, 1.2 * duration + 1):
+        delta = position - self.reference
+        distance = np.linalg.norm(delta)
+        if (self.guard.frame is not None and not self.contact and distance > 1e-6
+                and np.linalg.norm(rotation_vector(rotation, self.orientation)) < 1e-5):
+            self.travel_axis = delta / distance
+        progress = monotonic()
+        best_distance = best_angle = np.inf
+        arrived = settled = None
+        while True:
             sample = self.read()
+            now = monotonic()
             dp = position - self.reference
             dr = rotation_vector(rotation, self.orientation)
-            if (sample.still and np.linalg.norm(position - sample.tcp) < 0.00035
-                    and np.linalg.norm(rotation_vector(rotation, sample.rotation)) < 0.002
-                    and np.linalg.norm(dp) < 1e-6 and np.linalg.norm(dr) < 1e-5):
+            left = np.linalg.norm(dp)
+            error = np.linalg.norm(position - sample.tcp)
+            angle = np.linalg.norm(rotation_vector(rotation, sample.rotation))
+            if left < 1e-6 and np.linalg.norm(dr) < 1e-5:
+                if arrived is None:
+                    arrived = now
+                if now - arrived > 5.:
+                    raise HardwareTimeout(f'参考已到终点，5 秒未停稳 · 位置误差 {1000*error:.2f} mm，'
+                                          f'角误差 {np.rad2deg(angle):.3f}°，静止={sample.still}')
+            else:
+                if error < best_distance - .0002:
+                    best_distance, progress = error, now
+                if angle < best_angle - np.deg2rad(.1):
+                    best_angle, progress = angle, now
+                if now - progress > 5.:
+                    raise HardwareTimeout(f'透传行程 5 秒无进展 · 指令剩余 {1000*left:.2f} mm，'
+                                          f'实测剩余 {1000*error:.2f} mm，{np.rad2deg(angle):.3f}°')
+                if self.travel_axis is not None and left > .00015:
+                    dp = dp * max(.18, .00015 / left)  # 距端点约 6.7 mm 起平滑减速
+            tolerance = .0006 if self.travel_axis is not None else .00035
+            if arrived is not None and sample.still and error < tolerance and angle < .002:
                 if settled is None:
                     settled = sample.state.timestamp_s
                 if sample.state.timestamp_s - settled >= 0.35:
                     self.step[:] = 0
                     self.last_sent = None
+                    self.travel_axis = None
                     return
             else:
                 settled = None
             self.send(dp, dr)
-        raise HardwareTimeout('透传未在时限内停稳到位')
 
     def stationary(self, seconds):
         rows = [self.read() for _ in range(round(seconds / self.period))]
@@ -1212,20 +1311,39 @@ def force_signature(site):
 
 
 def force_settings(site, report):
-    """正式入口只接受当前配置下完整返回、无接触采集通过的报告。"""
+    """核对无接触测力条件。偏置和漂移在 SDK 工具系测得，先补偿，再按需换力矩参考点。"""
     from ..insertion import ContactSettings
 
     f = site.force
+    if not isinstance(report.get('signature'), dict):
+        raise MotionSafetyError('测力报告缺少采集条件')
+    signature = report['signature'].copy()
+    expected = force_signature(site)
+    # 同一预夹持下，底面 Z 重标定不改变工具系记录。保留原报告，仍核对横向装夹和其余条件。
+    tip = signature.pop('tip_tcp_m', None)
+    current = expected.pop('tip_tcp_m')
+    if (not isinstance(tip, list) or len(tip) != 3 or tip[:2] != current[:2]
+            or type(tip[2]) not in (float, int) or not 0 < tip[2] < site.geometry.peg[2]):
+        raise MotionSafetyError('测力报告的 tip_tcp_m 无效或横向装夹偏移不一致')
+    # 兼容在更窄的夹持窗口下通过的报告。实际夹持仍按本回合的初值和实时反馈检查。
+    for key in ('held_feedback_raw', 'held_force_g'):
+        tested, allowed = signature.pop(key, None), expected.pop(key)
+        if (not isinstance(tested, list) or len(tested) != 2 or any(type(x) is not int for x in tested)
+                or allowed is None or not allowed[0] <= tested[0] <= tested[1] <= allowed[1]):
+            raise MotionSafetyError(f'测力报告夹持范围与当前装夹不符 · {key}')
     if (report.get('status') != 'force_test_passed' or report.get('failures') != []
-            or report.get('signature') != force_signature(site)
+            or signature != expected
             or report.get('pitch_grid_deg') != [-6, -3, 0, 3, 6]
             or report.get('angles_deg') != [0, 3, -3, 6, -6, 'return']):
         raise MotionSafetyError('需要当前夹持和周期下通过的五姿态测力报告')
     lateral = max(f['lateral_n'], float(report['recommended_lateral_n']))
     if (not 0 < report['recommended_lateral_n'] < f['stuck_n'] or lateral >= f['stuck_n']
             or not 0 <= report['axial_noise_n'] < f['onset_n']
-            or max(f['trim_n'], f['stuck_n']) >= f['max_force_n']):
+            or max(f['relief_n'], f['stuck_n']) >= f['max_force_n']):
         raise MotionSafetyError('噪声、接触判据与过载限值未分离')
-    return ContactSettings(lateral, f['onset_n'], f['edge_n'], f['trim_n'], f['stuck_n'],
-                           None if f['measurement_origin_tcp_m'] is None else 0.,
-                           site.period, min(0.00045, site.motion.max_step_m, site.period * site.servo['contact_speed_m_s']))
+    magnitude = f['contact_sign'] == 'magnitude'
+    step = min(site.motion.max_step_m, site.period * site.servo['contact_cruise_m_s'])
+    return ContactSettings(lateral, f['onset_n'], f['edge_n'], f['trim_n'], f['stuck_n'], f['relief_n'],
+                           magnitude_only=magnitude, period_s=site.period,
+                           moment_arm_m=None if magnitude or f['measurement_origin_tcp_m'] is None else 0.,
+                           push_step_m=min(0.00045, step), axial_step_m=step)

@@ -1,6 +1,7 @@
 """现场参数、观测复核、传统启动路径及夹爪准备。"""
 
 import json
+from collections import Counter
 from dataclasses import asdict, dataclass, replace
 from math import isfinite
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import Callable
 
 import numpy as np
 
-from . import CONFIGS, REALMAN_TABLETOP
+from . import CONFIGS, REALMAN_HARDWARE, REALMAN_TABLETOP
 from .control import GripperState, find_observation_route, joint_edge_samples, observation_solution
 from .hardware import HardwareError
 from .hardware.arm import MotionSnapshot, require_grip_plus
@@ -758,23 +759,43 @@ class InsertionSite:
         if not np.allclose(self.calibration.T_flange_tcp, expected, atol=1e-6, rtol=0):
             raise CalibrationError('工具长度与 Grip_plus 不一致')
         self.gaps = load_gripper_calibration(path.parent / data['gripper_calibration'])
-        # MotionLimits 的速度百分比只供规划类指令使用，透传独立限制每帧速度。
-        self.motion = MotionLimits(**data['motion'], max_speed_pct=1, T_flange_tcp=expected)
         self.vision, self.servo = data['vision'], data['servo']
         self.grip, self.force = data['gripper'], data['force']
         geom = data['geometry']
         self.table = float(geom['table_z_base_m'])
+        # Base 下由本机 DH 和 Grip_plus 得到外包络。是否可达仍由逐姿态逆解和碰撞检查决定。
+        dh = REALMAN_HARDWARE.controller_dh
+        a, d = dh['a_m'], dh['d_m']
+        self.shoulder_z = d[0]
+        self.wrist_reach = float(np.hypot(a[1:5], d[1:5]).sum())
+        self.wrist_tcp = d[5] + expected[2, 3]
+        radius = self.wrist_reach + self.wrist_tcp
+        low, high = [-radius, -radius, self.table], [radius, radius, self.shoulder_z + radius]
+        motion = data['motion'].copy()
+        # 显式指定的现场围栏只能收紧范围，默认不绑定工位。
+        if 'workspace_min_m' in motion or 'workspace_max_m' in motion:
+            if any(np.shape(motion.get(k)) != (3,) for k in ('workspace_min_m', 'workspace_max_m')):
+                raise ValueError('附加工作空间须同时提供三轴上下界')
+            low = np.maximum(low, motion.pop('workspace_min_m'))
+            high = np.minimum(high, motion.pop('workspace_max_m'))
+        self.motion = MotionLimits(workspace_min_m=low, workspace_max_m=high, **motion,
+                                   max_speed_pct=1, T_flange_tcp=expected)
         self.clearance = float(geom['entry_clearance_m'])
         self.camera_half = np.asarray(geom['camera_half_size_m'], float)
-        self.geometry = g = InsertionGeometry((0., 0.), 0., geom['edge_m'],
-                                               tuple(geom['peg_m']), tuple(geom['tip_tcp_m']))
+        self.tolerance = float(geom.get('dimension_tolerance_m', 0.))
+        self.geometry = g = InsertionGeometry(center=(0., 0.), table=0., edge=geom['edge_m'],
+                                               height=geom.get('height_m', geom['edge_m']),
+                                               peg=tuple(geom['peg_m']), tip_tcp=tuple(geom['tip_tcp_m']))
         if (not np.isfinite(self.table) or not 0.005 <= self.clearance <= 0.1
-                or not 0.03 <= g.edge <= 0.05 or len(g.peg) != 3 or len(g.tip_tcp) != 3
+                or not 0.03 <= g.edge <= 0.05 or not 0.03 <= g.height <= 0.05
+                or not 0 <= self.tolerance <= 0.002 or len(g.peg) != 3 or len(g.tip_tcp) != 3
                 or not np.isfinite([g.peg, g.tip_tcp, self.camera_half]).all()
                 or min(g.peg) <= 0 or not 0 < g.tip_tcp[2] < g.peg[2] or min(self.camera_half) <= 0):
             raise ValueError('现场方块、预夹持或相机几何无效')
         self.gaps.require_coverage(g.peg[1] - 0.001, g.peg[1] + 0.001)
         hsv = np.asarray(self.vision['side_hsv'])
+        if self.vision.get('depth_width', 640) not in (640, 848):
+            raise ValueError('插入深度流使用 640×480 或 848×480，再对齐到已标定的彩色图')
         if (hsv.shape != (2, 2, 3) or hsv.dtype.kind not in 'iu' or np.any(hsv < 0)
                 or np.any(hsv > [179, 255, 255]) or np.any(hsv[:, 0] > hsv[:, 1])):
             raise ValueError('需要按左右排列的两组 HSV 范围')
@@ -783,12 +804,17 @@ class InsertionSite:
         self.angular_speed = np.deg2rad(s['angular_speed_deg_s'])
         if (not 0.05 <= self.period <= 0.1 or not 0 < self.angular_speed < np.pi
                 or not 6 < s['max_tilt_deg'] < 90 or not 0 < s['contact_speed_m_s'] <= self.motion.max_linear_speed_m_s
-                or not 0 < f['filter_alpha_50ms'] <= 1 or not 0 < f['onset_n'] < f['edge_n'] <= f['trim_n']
-                or not 0 < f['lateral_n'] < f['stuck_n'] or not 0 <= s['boundary_reserve_m'] < min(AREA_HALF)):
+                or not 0 < s['approach_cruise_m_s'] < self.motion.max_linear_speed_m_s
+                or not 0 < s['contact_cruise_m_s'] < s['contact_speed_m_s']
+                or not self.motion.max_path_error_m <= s['approach_lead_m'] <= self.clearance
+                or not 0 < f['filter_alpha_50ms'] <= 1 or not 0 < f['onset_n'] < f['edge_n'] <= f['trim_n'] < f['relief_n']
+                or not 0 < f['lateral_n'] < f['stuck_n']
+                or not self.tolerance <= s['boundary_reserve_m'] < min(AREA_HALF)):
             raise ValueError('插入周期、速度、边界或力参数无效')
-        for value in (s['max_angular_lag_deg'], s['joint_speed_deg_s'], s['max_push_m'],
+        self.max_force_drop_g = self.grip.get('max_force_drop_g', 100)
+        for value in (s['max_angular_lag_deg'], s['joint_speed_deg_s'], s['max_push_m'], self.max_force_drop_g,
                       self.grip['max_change_raw'], self.vision['max_spread_m'], self.vision['max_yaw_spread_deg'],
-                      f['trim_n'], f['stuck_n']):
+                      f['relief_n'], f['stuck_n']):
             if not isfinite(value) or value <= 0:
                 raise ValueError('插入安全参数需要正的有限数值')
         for key in ('held_feedback_raw', 'held_force_g'):
@@ -802,8 +828,11 @@ class InsertionSite:
         origin = f['measurement_origin_tcp_m']
         if origin is not None and (np.shape(origin) != (3,) or not np.isfinite(origin).all()):
             raise ValueError('力矩测点需要 TCP 系三维位置')
-        if f['contact_sign'] is not None and (type(f['contact_sign']) is not int or f['contact_sign'] not in (-1, 1)):
-            raise ValueError('需实测 contact_sign 为 1 或 -1')
+        if f['max_force_n'] is not None and max(f['relief_n'], f['stuck_n']) >= f['max_force_n']:
+            raise ValueError('柔顺调节和卡滞判据必须低于独立过载保护')
+        if f['contact_sign'] not in (None, 'magnitude') and (
+                type(f['contact_sign']) is not int or f['contact_sign'] not in (-1, 1)):
+            raise ValueError('contact_sign 需要实测符号 1、-1 或显式选用 magnitude')
 
     def missing(self, *, test=False):
         keys = ['held_feedback_raw', 'held_force_g', 'max_force_n', 'max_torque_nm']
@@ -811,23 +840,31 @@ class InsertionSite:
             keys.append('contact_sign')
         return [key for key in keys if (self.grip | self.force)[key] is None]
 
-    def jaw_width(self, state, initial_raw=None):
+    def jaw_width(self, state, initial_raw=None, initial_force_g=None):
         RealManGripper.verify_ready(state)
         width = self.gaps.gap_from_feedback(state.opening_raw, 'closing')
         for key, value in [('held_feedback_raw', state.opening_raw), ('held_force_g', state.force_g)]:
             bounds = self.grip[key]
             if bounds is not None and not bounds[0] <= value <= bounds[1]:
-                raise MotionSafetyError(f'预夹持反馈越界 {key}={value}')
+                raise MotionSafetyError(f'预夹持反馈越界 {key}={value}，允许 {bounds}')
+        if initial_force_g is not None and initial_force_g - state.force_g > self.max_force_drop_g:
+            raise MotionSafetyError(f'夹持力相对本回合起点下降过多 · {initial_force_g} → {state.force_g} g')
         if (state.mode != 6 or abs(width - self.geometry.peg[1]) > 0.004
                 or initial_raw is not None and abs(initial_raw - state.opening_raw) > self.grip['max_change_raw']):
             raise MotionSafetyError(f'预夹持状态异常 · {state}')
         return width
 
 
-def fuse_sides(site, detections):
+def fuse_sides(site, detections, *, seen=None, failures=()):
     """只融合双侧同时有效的观测。90° 周期角差在中心连线附近展开。"""
     if len(detections) < 8:
-        raise MotionSafetyError(f'双侧块有效观测不足 8 帧，收到 {len(detections)} 帧')
+        detail = '' if seen is None else f' · 黄色 {seen[0]}/12，深蓝 {seen[1]}/12'
+        for label, rows in zip(('黄色', '深蓝'), failures):
+            if rows:
+                reason, count = Counter(r['reason'] for r in rows).most_common(1)[0]
+                example = next(r['detail'] for r in rows if r['reason'] == reason)
+                detail += f' · {label} {count} 帧{reason}（例：{example}）'
+        raise MotionSafetyError(f'双侧块有效观测不足 8 帧，收到 {len(detections)} 帧{detail}')
     xyz = np.array([[p for p, _, _ in row] for row in detections])
     yaw = np.array([[a for _, a, _ in row] for row in detections])
     scores = np.array([[c for _, _, c in row] for row in detections])
@@ -836,46 +873,90 @@ def fuse_sides(site, detections):
     yaw = heading + (yaw - heading + np.pi / 4) % (np.pi / 2) - np.pi / 4
     spread = np.linalg.norm(xyz - np.median(xyz, axis=0), axis=2)
     angular = abs(yaw - np.median(yaw, axis=0))
-    use = ((spread <= site.vision['max_spread_m'])
-           & (np.rad2deg(angular) <= site.vision['max_yaw_spread_deg'])).all(axis=1)
+    stable = spread <= site.vision['max_spread_m']
+    aligned = np.rad2deg(angular) <= site.vision['max_yaw_spread_deg']
+    use = (stable & aligned).all(axis=1)
     if use.sum() < 8:
-        raise MotionSafetyError('双侧块位置或方向离散过大')
+        raise MotionSafetyError(f"双侧块位置或方向离散过大，稳定 {use.sum()}/{len(xyz)} 帧 · "
+                                f"位置偏差超过 {site.vision['max_spread_m'] * 1000:g} mm 共 {(~stable.all(axis=1)).sum()} 帧，"
+                                f"方向偏差超过 {site.vision['max_yaw_spread_deg']:g}° 共 {(~aligned.all(axis=1)).sum()} 帧")
     centers = np.median(xyz[use], axis=0)
     angles = np.angle(np.mean(np.exp(4j * yaw[use]), axis=0)) / 4
     frame, local, rotations = TaskFrame.from_sides(centers, angles, site.table)
     g = site.geometry
-    if abs(local[:, 2] - g.edge / 2).max() > 0.003:
-        raise MotionSafetyError('视觉顶面高度与现场桌面不符')
-    local[:, 2] = g.edge / 2
-    estimate = SlotEstimate.stationary(local, rotations, g.edge, scores[use].mean(axis=0), monotonic())
+    measured_top = centers[:, 2] + g.height / 2
+    if abs(local[:, 2] - g.height / 2).max() > 0.003:
+        raise MotionSafetyError(f'视觉顶面高度与现场桌面不符 · 黄色、深蓝 Z {(measured_top*1000).round(2).tolist()} mm，'
+                                f'预期 {(site.table+g.height)*1000:.2f} ±3 mm')
+    local[:, 2] = g.height / 2
+    centers[:, 2] = site.table + g.height / 2
+    estimate = SlotEstimate.stationary(local, rotations, g.edge, scores[use].mean(axis=0), monotonic(), height=g.height)
     margin = boundary_margin(local, rotations, g)
     if margin < site.servo['boundary_reserve_m'] or estimate.initial_gap <= 0:
         raise MotionSafetyError('侧块超出初始活动区域或间隙无效')
-    center, _, gap, _ = slot(local, rotations, g.edge)
+    center, axis, gap, _ = slot(local, rotations, g.edge, height=g.height)
     if g.peg[0] - gap > site.servo['max_push_m']:
         raise MotionSafetyError('开口不足且超出允许推拨距离')
-    start = np.r_[center[:2], g.edge + site.clearance] - np.array(DOWN) @ g.tip_tcp
+    start = np.r_[center[:2], g.height + site.clearance] - np.array(DOWN) @ g.tip_tcp
+    # 仅计尺寸公差，中心定位误差、偏航误差和滑移需独立核对。
+    gap_min = gap - site.tolerance * np.abs(axis @ rotations).sum() / 2
     corners = np.array([frame.to_base([x, y, 0], np.eye(3))[0]
                         for x, y in np.array(AREA_HALF) * [[-1,-1], [1,-1], [1,1], [-1,1]]])
-    report = dict(valid_frames=int(use.sum()), centers_base_m=centers.tolist(),
+    report = dict(valid_frames=int(use.sum()), centers_base_m=centers.tolist(), measured_top_base_z_m=measured_top.tolist(),
                   task_yaw_deg=float(np.rad2deg(np.arctan2(frame.axes[1, 0], frame.axes[0, 0]))),
                   side_yaw_mod90_rad=angles.tolist(), T_base_task=frame.base_from_task.tolist(),
                   corners_base_m=corners.tolist(), margin_m=float(margin), gap_m=float(gap),
+                  gap_min_size_only_m=float(gap_min),
+                  clearance_min_size_only_m=float(gap_min - g.peg[0] - site.tolerance),
                   centers_task_m=local.tolist(), rotations_task=rotations.tolist(),
                   start_tcp_base_m=frame.to_base(start, np.array(DOWN))[0].tolist())
     return frame, estimate, start, report
 
 
-def observe_insertion(site, camera, arm, snapshot):
+def _save_insertion_frames(directory, captures):
+    """只在初始观察结束后压缩存档，保留失败回合及采集中断前的有效帧。"""
+    import cv2
+
+    frames, masks = zip(*captures)
+    first = frames[0]
+    np.savez_compressed(directory / 'observation.npz', rgb=[f.rgb for f in frames],
+                        depth_m=[f.depth_m for f in frames], intrinsics=first.intrinsics,
+                        distortion=first.distortion, camera_to_base=[f.camera_to_base for f in frames],
+                        timestamp=[f.timestamp for f in frames], hsv_masks=masks)
+    preview = np.zeros_like(first.rgb)
+    preview[masks[0][0] != 0] = (0, 255, 255)
+    preview[masks[0][1] != 0] = (255, 0, 0)
+    for name, image in (('observation.png', cv2.cvtColor(first.rgb, cv2.COLOR_RGB2BGR)), ('hsv.png', preview)):
+        if not cv2.imwrite(str(directory / name), image):
+            raise OSError(f'保存观察图像失败 · {directory / name}')
+
+
+def observe_insertion(site, camera, arm, snapshot, *, log=None):
     require_policy_camera(camera)
     localizer = RealCubeLocalizer(site.calibration)
     pairs = []
-    for _ in range(12):
-        frame, state = localizer.wrist_frame(camera, arm)
-        if abs(state.joint_deg - snapshot.state.joint_deg).max() > 0.05:
-            raise MotionSafetyError('观察过程中机械臂移动')
-        sides = locate_sides(frame, site.geometry.edge, site.table + site.geometry.edge,
-                             site.vision['side_hsv'], outline=True)
-        if all(side is not None for side in sides):
-            pairs.append(sides)
-    return fuse_sides(site, pairs)
+    seen = np.zeros(2, dtype=int)
+    failures = ([], [])
+    captures = []
+    try:
+        for i in range(12):
+            frame, state = localizer.wrist_frame(camera, arm)
+            if abs(state.joint_deg - snapshot.state.joint_deg).max() > 0.05:
+                raise MotionSafetyError('观察过程中机械臂移动')
+            diagnostics = []
+            sides = locate_sides(frame, site.geometry.edge, site.table + site.geometry.height,
+                                 site.vision['side_hsv'], height=site.geometry.height, diagnostics=diagnostics)
+            for rejected, (_, stats) in zip(failures, diagnostics):
+                if 'reason' in stats:
+                    rejected.append(stats)
+            if log is not None:
+                captures.append((frame, [mask for mask, _ in diagnostics]))
+                log.record('vision', frame=i, yellow=diagnostics[0][1], blue=diagnostics[1][1])
+            valid = [side is not None for side in sides]
+            seen += valid
+            if all(valid):
+                pairs.append(sides)
+    finally:
+        if captures:
+            _save_insertion_frames(log.directory, captures)
+    return fuse_sides(site, pairs, seen=seen, failures=failures)

@@ -1,0 +1,292 @@
+{
+  "schema": 1,
+  "started_at_utc": "2026-12-28T08:18:20.584701+00:00",
+  "status": "read_only",
+  "stages": [
+    {
+      "stage": "insertion_read_only",
+      "monotonic_s": 3362.771908446,
+      "period_ms": 100,
+      "pose_stream_read_only": true,
+      "identity": {
+        "model": "RML63II-6FB",
+        "arm_model_value": 3,
+        "force_type_value": 3,
+        "arm_dof": 6,
+        "controller_generation": 3
+      },
+      "frames": {
+        "work": {
+          "name": "Base",
+          "pose": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload": 0.0,
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "tool": {
+          "name": "Grip_plus",
+          "pose": [
+            0.0,
+            0.0,
+            0.256,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload": 0.906,
+          "x": 10.0,
+          "y": 44.0,
+          "z": 204.0
+        }
+      },
+      "software": {
+        "product_version": "RML63-6FB",
+        "algorithm_info": {
+          "version": "1.6.4-17b1acec"
+        },
+        "ctrl_info": {
+          "build_time": "2026/12/15 10:32:25",
+          "version": "V1.7.6-5f33155"
+        },
+        "dynamic_info": {
+          "model_version": "2"
+        },
+        "plan_info": {
+          "build_time": "2026/12/15 10:32:47",
+          "version": "V1.7.6-21a1e4b"
+        }
+      },
+      "collision_stage": 4,
+      "trajectory": 0,
+      "jaw": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 587,
+        "force_g": 2044,
+        "temperature_c": 24,
+        "mode": 6,
+        "error": 0,
+        "timestamp_s": 3362.7683300645
+      },
+      "pose": [
+        0.36972,
+        -0.189824,
+        0.208974,
+        -3.129,
+        0.007,
+        -1.533
+      ],
+      "joint_deg": [
+        -27.8700008392334,
+        14.013999938964844,
+        58.40599822998047,
+        0.7770000100135803,
+        107.19000244140625,
+        -119.76699829101562
+      ],
+      "T_base_flange": [
+        [
+          0.03719952062002376,
+          -0.999235206441708,
+          0.012049808008322916,
+          0.36664271565229434
+        ],
+        [
+          -0.9992771862845141,
+          -0.03710120006968512,
+          0.008282869351470313,
+          -0.1919427730576734
+        ],
+        [
+          -0.007829472328628096,
+          -0.01234921701105848,
+          -0.9998930923865155,
+          0.464951667329353
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "T_base_tcp": [
+        [
+          0.03719952062002376,
+          -0.999235206441708,
+          0.012049808008322916,
+          0.369727466502425
+        ],
+        [
+          -0.9992771862845141,
+          -0.03710120006968512,
+          0.008282869351470313,
+          -0.189822358503697
+        ],
+        [
+          -0.007829472328628096,
+          -0.01234921701105848,
+          -0.9998930923865155,
+          0.20897903567840503
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "calibration": "c4c3c502d317c3fa11a8091af41514b31cfefc73c48db06a7df3bd3773f9cb26"
+    },
+    {
+      "stage": "wrist_quality",
+      "monotonic_s": 3362.790190943
+    },
+    {
+      "stage": "wrist",
+      "monotonic_s": 3362.943132494,
+      "camera": {
+        "width": 640,
+        "height": 480,
+        "color_fps": 30,
+        "depth_fps": 30,
+        "intrinsics": [
+          [
+            605.1117553710938,
+            0.0,
+            303.91363525390625
+          ],
+          [
+            0.0,
+            605.1603393554688,
+            248.02447509765625
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "color_distortion_model": "inverse_brown_conrady",
+        "color_distortion_coefficients": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rectified": false,
+        "nominal_z16_units_m": 0.0010000000474974513,
+        "serial": "152122072347",
+        "device": "RealSense D435"
+      },
+      "options": {
+        "emitter_enabled": 1.0,
+        "laser_power": 150.0,
+        "gain": 16.0,
+        "exposure": 8500.0,
+        "enable_auto_exposure": 1.0,
+        "visual_preset": 0.0,
+        "asic_temperature": 17.0,
+        "projector_temperature": 18.0
+      }
+    },
+    {
+      "stage": "quality",
+      "monotonic_s": 3369.48885957,
+      "batch": 0,
+      "valid_pairs": 0,
+      "counts": [
+        0,
+        0
+      ],
+      "median_depths_m": [
+        0.46010041199302,
+        0.49017681153867465,
+        0.5069368682176258,
+        0.5069345290330667
+      ],
+      "options": {
+        "emitter_enabled": 1.0,
+        "laser_power": 150.0,
+        "gain": 16.0,
+        "exposure": 8500.0,
+        "enable_auto_exposure": 1.0,
+        "visual_preset": 0.0,
+        "asic_temperature": 22.0,
+        "projector_temperature": 19.0
+      },
+      "rejection": "双侧块有效观测不足 8 帧，收到 0 帧"
+    },
+    {
+      "stage": "quality",
+      "monotonic_s": 3373.513656147,
+      "batch": 1,
+      "valid_pairs": 0,
+      "counts": [
+        0,
+        0
+      ],
+      "median_depths_m": [
+        0.4601247155158026,
+        0.49008053317708367,
+        0.5073983895423458,
+        0.5069305692300116
+      ],
+      "options": {
+        "emitter_enabled": 1.0,
+        "laser_power": 150.0,
+        "gain": 16.0,
+        "exposure": 8500.0,
+        "enable_auto_exposure": 1.0,
+        "visual_preset": 0.0,
+        "asic_temperature": 23.0,
+        "projector_temperature": 19.0
+      },
+      "rejection": "双侧块有效观测不足 8 帧，收到 0 帧"
+    },
+    {
+      "stage": "quality",
+      "monotonic_s": 3377.513990191,
+      "batch": 2,
+      "valid_pairs": 0,
+      "counts": [
+        0,
+        0
+      ],
+      "median_depths_m": [
+        0.46106036099406833,
+        0.48688681967735203,
+        0.5074333908961697,
+        0.5069218828161451
+      ],
+      "options": {
+        "emitter_enabled": 1.0,
+        "laser_power": 150.0,
+        "gain": 16.0,
+        "exposure": 8500.0,
+        "enable_auto_exposure": 1.0,
+        "visual_preset": 0.0,
+        "asic_temperature": 23.0,
+        "projector_temperature": 19.0
+      },
+      "rejection": "双侧块有效观测不足 8 帧，收到 0 帧"
+    }
+  ],
+  "stage": "quality",
+  "finished_at_utc": "2026-12-28T08:18:36.461420+00:00",
+  "events": {
+    "sample": 36
+  },
+  "pair_latency": null,
+  "arm_ack_latency": null,
+  "jaw_ack_latency": null
+}

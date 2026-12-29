@@ -57,8 +57,10 @@ def _rectification_map(rs, intr, ray_x, ray_y):
 class RealSenseCamera:
     """以米制深度和 RGB 顺序输出对齐帧。with 块负责 SDK 数据流的启停。"""
 
-    def __init__(self, *, serial=None, width=640, height=480, fps=30, timeout_ms=2000):
-        for name, value in (("width", width), ("height", height), ("fps", fps), ("timeout_ms", timeout_ms)):
+    def __init__(self, *, serial=None, width=640, height=480, fps=30, timeout_ms=2000, depth_width=None):
+        self.depth_width = width if depth_width is None else depth_width
+        for name, value in (("width", width), ("height", height), ("fps", fps), ("timeout_ms", timeout_ms),
+                            ("depth_width", self.depth_width)):
             if type(value) is not int or not 1 <= value <= 60_000:
                 raise ValueError(f"RealSense {name} 需要 1–60000 的整数")
         self.serial = serial
@@ -90,14 +92,15 @@ class RealSenseCamera:
             config = rs.config()
             config.enable_device(serial)
             config.enable_stream(rs.stream.color, self.width, self.height, rs.format.rgb8, self.fps)
-            config.enable_stream(rs.stream.depth, self.width, self.height, rs.format.z16, self.fps)
+            config.enable_stream(rs.stream.depth, self.depth_width, self.height, rs.format.z16, self.fps)
             pipeline = rs.pipeline(context)
             profile = pipeline.start(config)
             self._pipeline = pipeline
             self._align = rs.align(rs.stream.color)
             self._last_numbers = None
             self._configure_geometry(rs, profile)
-            self.info.update(serial=serial, device=devices[serial].get_info(rs.camera_info.name))
+            self.info.update(serial=serial, device=devices[serial].get_info(rs.camera_info.name),
+                             depth_width=self.depth_width)
         except BaseException as exc:
             self.__exit__(type(exc), exc, exc.__traceback__)
             if isinstance(exc, RuntimeError) and not isinstance(exc, HardwareError):

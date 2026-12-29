@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "started_at_utc": "2026-12-28T13:48:37.935294+00:00",
+  "status": "failed",
+  "stages": [
+    {
+      "stage": "configuration",
+      "monotonic_s": 11059.228359129,
+      "profile": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman_insertion.json",
+      "execute": false,
+      "force_report": "real_data/force/20261228T084424Z-3e1t9r1n/summary.json",
+      "parameters": {
+        "calibration": "../real_data/calibration/calibration.20261127.json",
+        "gripper_calibration": "../real_data/calibration/gripper_gap.onsite_ppo.json",
+        "geometry": {
+          "table_z_base_m": -0.0398,
+          "edge_m": 0.044,
+          "height_m": 0.041,
+          "dimension_tolerance_m": 0.0005,
+          "peg_m": [
+            0.0205,
+            0.044,
+            0.075
+          ],
+          "tip_tcp_m": [
+            0.0,
+            0.0,
+            0.030727
+          ],
+          "entry_clearance_m": 0.01,
+          "camera_half_size_m": [
+            0.07,
+            0.025,
+            0.025
+          ]
+        },
+        "vision": {
+          "depth_width": 848,
+          "side_hsv": [
+            [
+              [
+                18,
+                62,
+                112
+              ],
+              [
+                34,
+                255,
+                255
+              ]
+            ],
+            [
+              [
+                99,
+                150,
+                108
+              ],
+              [
+                120,
+                255,
+                255
+              ]
+            ]
+          ],
+          "max_spread_m": 0.0015,
+          "max_yaw_spread_deg": 3.0
+        },
+        "motion": {
+          "workspace_min_m": [
+            0.32,
+            -0.31,
+            -0.02
+          ],
+          "workspace_max_m": [
+            0.41,
+            -0.155,
+            0.24
+          ],
+          "max_linear_speed_m_s": 0.012,
+          "max_step_m": 0.0012,
+          "max_path_error_m": 0.001,
+          "completion_timeout_s": 110.0
+        },
+        "servo": {
+          "period_ms": 100,
+          "approach_lead_m": 0.008,
+          "approach_cruise_m_s": 0.01,
+          "contact_cruise_m_s": 0.004,
+          "contact_speed_m_s": 0.005,
+          "angular_speed_deg_s": 3.0,
+          "joint_speed_deg_s": 10.0,
+          "max_angular_lag_deg": 1.0,
+          "max_tilt_deg": 7.0,
+          "max_push_m": 0.01,
+          "boundary_reserve_m": 0.0005
+        },
+        "gripper": {
+          "held_feedback_raw": [
+            580,
+            595
+          ],
+          "held_force_g": [
+            1942,
+            2146
+          ],
+          "max_change_raw": 7
+        },
+        "force": {
+          "max_force_n": 3.0,
+          "max_torque_nm": 0.45,
+          "contact_sign": "magnitude",
+          "measurement_origin_tcp_m": null,
+          "filter_alpha_50ms": 0.5,
+          "lateral_n": 0.3,
+          "onset_n": 0.35,
+          "edge_n": 0.8,
+          "trim_n": 1.0,
+          "stuck_n": 1.2,
+          "relief_n": 1.8
+        }
+      }
+    }
+  ],
+  "stage": "configuration",
+  "finished_at_utc": "2026-12-28T13:48:38.131391+00:00",
+  "events": {},
+  "pair_latency": null,
+  "arm_ack_latency": null,
+  "jaw_ack_latency": null,
+  "error": "实测 TCP 超出 TCP 工作空间 · [0.3021690110955206, -0.10720102708154523, 0.09720897778240367]",
+  "error_type": "MotionSafetyError"
+}

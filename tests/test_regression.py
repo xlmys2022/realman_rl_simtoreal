@@ -31,20 +31,42 @@ class Regression(unittest.TestCase):
         self.assertEqual((i + 1, info['goals_completed'], info['termination_reason']), (1186, 5, 'success'))
         self.assertAlmostEqual(total, 187.5509387872, places=4)
 
-    def test_insertion_force_history(self):
-        model, cfg = load_model(MODELS / 'insertion/model.zip', 'insertion')
-        env = make_env('insertion', cfg['environment'])
-        self.addCleanup(env.close)
-        obs, _ = env.reset(seed=108)
-        total = 0.0
-        for i in range(110):
-            obs, reward, done, timeout, info = env.step(model.predict(obs, deterministic=True)[0])
-            total += reward
-            if done or timeout:
-                break
-        self.assertEqual((i + 1, info['termination_reason']), (110, 'success'))
-        self.assertAlmostEqual(total, 20.7981723061, places=4)
-        self.assertGreaterEqual(info['hold_s'], 0.5)
+    def test_insertion_geometry_contract(self):
+        from realman_rl_simtoreal import settings
+        from realman_rl_simtoreal.insertion import InsertionConfig, contract
+        from realman_rl_simtoreal.preflight import InsertionSite
+
+        cfg = contract(InsertionConfig(**settings('insertion')['environment']))
+        g = InsertionSite().geometry
+        np.testing.assert_allclose(cfg['peg_m'], g.peg)
+        np.testing.assert_allclose(cfg['side_m'], 2 * g.side_half)
+        np.testing.assert_allclose(cfg['tip_tcp_m'], g.tip_tcp)
+        self.assertEqual(cfg['task'], 'insertion_v4')
+
+    def test_closed_fingertips_seat_and_table_in_flange_frame(self):
+        import mujoco
+        from realman_rl_simtoreal import INSERTION_SCENE
+        from realman_rl_simtoreal.preflight import InsertionSite
+
+        site = InsertionSite()
+        model = mujoco.MjModel.from_xml_path(str(INSERTION_SCENE))
+        data = mujoco.MjData(model)  # qpos0 的夹爪关节均为零，对应完全闭合
+        mujoco.mj_fwdPosition(model, data)
+        tcp, flange = data.site('grasp_site'), data.site('ee_site')
+        axis = tcp.xmat.reshape(3, 3)[:, 2]
+        np.testing.assert_allclose(tcp.xpos - flange.xpos, axis * .256, atol=1e-9)
+        table = data.geom('support_top').xpos[2] + model.geom('support_top').size[2]
+        self.assertAlmostEqual(table - data.body('base_link').xpos[2], site.table)
+        self.assertAlmostEqual(site.table, -.0398)
+        self.assertAlmostEqual(site.table + site.geometry.tip_tcp[2], -.009073)
+        # 直接投影碰撞网格，避免从待验的 TCP 常量反推指尖。
+        for name, expected in [('4C2_Link5', 0.), ('4C2_Link6', 0.), ('4C2_baselink', -.044273)]:
+            geom = data.geom(name + '_collision')
+            mesh = model.mesh(name)
+            start = mesh.vertadr[0]
+            vertices = model.mesh_vert[start:start + mesh.vertnum[0]]
+            projected = (geom.xpos - tcp.xpos) @ axis + vertices @ (geom.xmat.reshape(3, 3).T @ axis)
+            self.assertAlmostEqual(projected.max(), expected, places=7)
 
     def test_lift_shadow_and_contact(self):
         shadow = RealPPOShadow(DEFAULT_PPO_CHECKPOINT, cycle_tolerance_s=0.001)

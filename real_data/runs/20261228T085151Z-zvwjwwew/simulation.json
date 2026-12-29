@@ -1,0 +1,73 @@
+{
+  "task": "insertion",
+  "base": true,
+  "success_rate": 0.8,
+  "mean_reward": 16.69420733728395,
+  "episodes": [
+    {
+      "seed": 108,
+      "steps": 50,
+      "success": true,
+      "reason": "success",
+      "reward": 22.105054012897682,
+      "depth_mm": 40.466651346937276,
+      "margin_mm": 0.10263434217489334,
+      "force_n": 0.0010351826684489606,
+      "hold_s": 0.546,
+      "peak_force_n": 0.06819457785254077,
+      "gripped": true
+    },
+    {
+      "seed": 122,
+      "steps": 86,
+      "success": true,
+      "reason": "success",
+      "reward": 22.466845487695775,
+      "depth_mm": 40.47306166657142,
+      "margin_mm": 0.7808305301083771,
+      "force_n": 0.0010238553508699808,
+      "hold_s": 0.545,
+      "peak_force_n": 0.23887287506147403,
+      "gripped": true
+    },
+    {
+      "seed": 144,
+      "steps": 105,
+      "success": true,
+      "reason": "success",
+      "reward": 25.015742491455896,
+      "depth_mm": 40.5075813642148,
+      "margin_mm": 0.8938130765551965,
+      "force_n": 0.001036098052280037,
+      "hold_s": 0.545,
+      "peak_force_n": 0.4274307545343541,
+      "gripped": true
+    },
+    {
+      "seed": 130238,
+      "steps": 97,
+      "success": true,
+      "reason": "success",
+      "reward": 22.596138827107765,
+      "depth_mm": 40.481062104881886,
+      "margin_mm": 0.41492564922383446,
+      "force_n": 0.0010325743146417706,
+      "hold_s": 0.545,
+      "peak_force_n": 0.3480632877921333,
+      "gripped": true
+    },
+    {
+      "seed": 120110,
+      "steps": 29,
+      "success": false,
+      "reason": "out_of_bounds",
+      "reward": -8.712744132737377,
+      "depth_mm": -0.8588736728048496,
+      "margin_mm": -0.01569128921397045,
+      "force_n": 0.2020970811499726,
+      "hold_s": 0.0,
+      "peak_force_n": 0.2218263809314356,
+      "gripped": true
+    }
+  ]
+}

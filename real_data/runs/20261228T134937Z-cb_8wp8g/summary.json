@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "started_at_utc": "2026-12-28T13:49:37.767170+00:00",
+  "status": "read_only_diagnostics_blocked",
+  "stages": [
+    {
+      "stage": "read_only_diagnostics",
+      "monotonic_s": 11119.060180234,
+      "execute": false,
+      "force_report": "real_data/force/20261228T084424Z-3e1t9r1n/summary.json"
+    },
+    {
+      "stage": "observed",
+      "monotonic_s": 11119.227482042,
+      "matches_report": true,
+      "collision_stage": 4,
+      "trajectory": 0,
+      "tcp_m": [
+        0.30215104007688126,
+        -0.10719530161299909,
+        0.09721665149985198
+      ],
+      "tool": [
+        [
+          0.983231285706434,
+          -0.17907885671376966,
+          -0.034452893726971516
+        ],
+        [
+          -0.1797593762952137,
+          -0.9835502199897107,
+          -0.017763203318871743
+        ],
+        [
+          -0.030705137062527164,
+          0.023658567925404748,
+          -0.9992484509478563
+        ]
+      ],
+      "joint_deg": [
+        -17.634000778198242,
+        1.7619999647140503,
+        87.89800262451172,
+        -1.569000005722046,
+        91.91300201416016,
+        -187.3249969482422
+      ],
+      "joint_low": [
+        -178.0,
+        -178.0,
+        -178.0,
+        -178.0,
+        -178.0,
+        -360.0
+      ],
+      "joint_high": [
+        178.0,
+        178.0,
+        145.0,
+        178.0,
+        178.0,
+        360.0
+      ],
+      "jaw": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 597,
+        "force_g": 1776,
+        "temperature_c": 24,
+        "mode": 6,
+        "error": 0,
+        "timestamp_s": 11119.223003127001
+      },
+      "errors": [
+        0
+      ]
+    },
+    {
+      "stage": "stationary",
+      "monotonic_s": 11121.23944868,
+      "median": [
+        2.989000082015991,
+        -1.3044999837875366,
+        5.667999982833862,
+        0.13199999928474426,
+        0.16300000250339508,
+        0.029999999329447746
+      ],
+      "p99": [
+        0.04900002479553223,
+        0.05331004738807678,
+        0.03661996841430664,
+        0.0010000020265579224,
+        0.0010000020265579224,
+        0.0010000001639127731
+      ],
+      "joint_span_deg": 0.003000020980834961,
+      "raw": [
+        597,
+        597
+      ],
+      "grams": [
+        1776,
+        1779
+      ],
+      "latency_max_ms": 32.10779800065211
+    },
+    {
+      "stage": "visibility",
+      "monotonic_s": 11126.845596338,
+      "detected": [
+        0,
+        0
+      ],
+      "pairs": 0
+    }
+  ],
+  "stage": "visibility",
+  "events": {
+    "feedback": 20
+  },
+  "issues": [
+    "observation_outside_workspace",
+    "gripper_position_outside_window",
+    "gripper_force_outside_window",
+    "no_valid_pair"
+  ],
+  "image": "observation.png",
+  "log_note": "诊断记录仅采集各次查询总耗时 latency_s。原汇总器缺少 pair_latency_s，已从落盘的只读数据离线补记预检受阻状态。",
+  "summary_updated_at_utc": "2026-12-28T13:50:40.660995+00:00"
+}

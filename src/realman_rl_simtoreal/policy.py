@@ -261,6 +261,8 @@ def load_model(path, task):
     state = json.loads(path.with_name('state.json').read_text())
     if c.get('task') != task or state['config_sha256'] != file_sha256(path.with_name('config.json')):
         raise ValueError("Checkpoint task or configuration changed")
+    if task == 'insertion' and c['contract'] != contract(InsertionConfig(**c['environment'])):
+        raise ValueError("Insertion geometry or controller changed. Use --base or a matching checkpoint.")
     digest = file_sha256(path)
     original = digest == ORIGINAL[task]
     custom = {}
@@ -304,11 +306,8 @@ def load_model(path, task):
             or c['reward'] != REWARD
         ):
             raise ValueError('Wrong Lift checkpoint, calibration, scene or input fields')
-    elif task == 'insertion':
-        if c['contract'] != contract(InsertionConfig(**env)) or not isinstance(
-            model.policy.features_extractor, ContactFeatures
-        ):
-            raise ValueError("Insertion v3 contract mismatch")
+    elif task == 'insertion' and not isinstance(model.policy.features_extractor, ContactFeatures):
+        raise ValueError("Unexpected Insertion feature extractor")
     space = model.action_space
     if (
         space.shape != ({'reach': 3, 'lift': 4, 'insertion': 6}[task],)

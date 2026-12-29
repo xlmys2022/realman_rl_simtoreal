@@ -11,6 +11,7 @@ from realman_rl_simtoreal.insertion import (
     LEVELS,
     Sensors,
     TABLE,
+    TIP_OFFSET,
     boundary_margin,
     combine,
     decode,
@@ -27,22 +28,22 @@ from realman_rl_simtoreal.reach import ReachEnv, encode_reach
 class TaskTests(unittest.TestCase):
     def test_joint_sampling_and_nominal_pose(self):
         rng = np.random.default_rng(324)
-        np.testing.assert_allclose(sample_sides(rng, 0), [[0.3175, 0.0, 0.0], [0.3825, 0.0, 0.0]])
+        np.testing.assert_allclose(sample_sides(rng, 0), [[0.315, 0.0, 0.0], [0.385, 0.0, 0.0]])
         for level, (dx, dy, yaw) in enumerate(LEVELS):
             for _ in range(100):
                 s = sample_sides(rng, level)
-                half = 0.02 * (abs(np.sin(s[:, 2])) + abs(np.cos(s[:, 2])))
+                half = 0.022 * (abs(np.sin(s[:, 2])) + abs(np.cos(s[:, 2])))
                 self.assertTrue(np.all(abs(s[:, :2] - CENTER) + half[:, None] <= [0.060, 0.025]))
                 self.assertGreater(s[1, 0] - s[0, 0], half.sum())
                 self.assertLessEqual(max(abs(s[:, 2])), np.deg2rad(yaw))
                 self.assertLessEqual(max(abs(s[:, 1])), dy / 1000)
-                self.assertLessEqual(max(abs(s[:, 0] - [0.3175, 0.3825])), dx / 1000 + 1e-12)
+                self.assertLessEqual(max(abs(s[:, 0] - [0.315, 0.385])), dx / 1000 + 1e-12)
 
     def test_boundary_uses_full_projection_even_when_tipped(self):
-        centers = np.array([[0.3175, 0.0, 0.77], [0.3825, 0.0, 0.77]])
+        centers = np.array([[0.315, 0.0, 0.7705], [0.385, 0.0, 0.7705]])
         rotations = matrices(np.array([[1.0, 0.0, 0.0, 0.0]] * 2))
-        self.assertAlmostEqual(boundary_margin(centers, rotations), 0.005)
-        centers[0, 1] = 0.0051
+        self.assertAlmostEqual(boundary_margin(centers, rotations), 0.003)
+        centers[0, 1] = 0.0031
         self.assertLess(boundary_margin(centers, rotations), 0)
         centers[0, 1] = 0.0
         for axis in ([0.5, 0.0, 0.0], [0.0, 0.0, 0.5]):
@@ -51,22 +52,32 @@ class TaskTests(unittest.TestCase):
 
     def test_false_success_bypass_and_transient_boundary(self):
         poses = np.zeros((6, 3, 7))
-        poses[:, :, :3] = [[0.35, 0.0, TABLE + 0.036], [0.3175, 0.0, 0.77], [0.3825, 0.0, 0.77]]
+        poses[:, :, :3] = [[0.35, 0.0, TABLE + 0.0385], [0.315, 0.0, 0.7705], [0.385, 0.0, 0.7705]]
         poses[:, :, 3] = 1.0
         poses[1, 0, 1] = 0.05  # 绕过侧块
         poses[2, 0, 2] += 0.04  # 搁在顶部
-        poses[3, 1, 1] = 0.0051  # 只越界一个物理步
+        poses[3, 1, 1] = 0.0031  # 只越界一个物理步
         poses[4, 0, 0] = 0.393  # 插入块已在外侧
         margin, passed, depth = physical_status(poses, np.zeros((6, 3, 6)), np.ones(6, bool))
         self.assertLess(margin.min(), 0.0)
         np.testing.assert_array_equal(passed, [True, False, False, False, False, True])
-        self.assertAlmostEqual(depth, 0.039)
+        self.assertAlmostEqual(depth, 0.040)
+
+    def test_bottom_contact_and_tilted_corner(self):
+        poses = np.zeros((2, 3, 7))
+        poses[:, :, :3] = [[.35, 0., TABLE + .0375], [.315, 0., .7705], [.385, 0., .7705]]
+        poses[:, :, 3] = 1.
+        # 倾斜 3° 的高角仍在 2 mm 内，低角却已穿桌。
+        half = np.deg2rad(1.5)
+        poses[1, 0, 3:] = [np.cos(half), np.sin(half), 0., 0.]
+        _, good, _ = physical_status(poses, np.zeros((2, 3, 6)), np.ones(2, bool))
+        np.testing.assert_array_equal(good, [True, False])
 
     def test_contact_adaptation_and_residual_authority(self):
         args = (
             np.array([0.35, 0.0, 0.025]),
             np.eye(3),
-            np.array([0.35, 0.0, 0.77]),
+            np.array([0.35, 0.0, 0.7705]),
             np.array([1.0, 0.0, 0.0]),
             0.025,
         )
@@ -74,14 +85,14 @@ class TaskTests(unittest.TestCase):
         loaded = guidance(*args, 1.0, np.zeros(3))
         self.assertLess(free[2], 0.0)
         self.assertGreaterEqual(loaded[2], 0.0)
-        offset = np.array([0.0, 0.0, -0.044])
+        offset = np.array([0.0, 0.0, -TIP_OFFSET])
         s = Sensors(
-            np.array([0.35, 0.0, TABLE + 0.069]),
+            np.array([0.35, 0.0, TABLE + TIP_OFFSET + 0.025]),
             np.diag([1.0, -1.0, -1.0]),
             args[0],
-            0.04,
+            0.044,
             np.zeros(6),
-            np.array([[0.3175, 0.0, 0.77], [0.3825, 0.0, 0.77]]),
+            np.array([[0.315, 0.0, 0.7705], [0.385, 0.0, 0.7705]]),
             np.stack([np.eye(3)] * 2),
         )
         correction = decode(np.ones(6), s)
