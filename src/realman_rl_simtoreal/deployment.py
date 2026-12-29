@@ -1094,6 +1094,11 @@ def insert_held(stream, settings):
             passed = False  # 本帧采于止停请求之前
             stream.log.record('bottom_stop', clearance_mm=float(s.lowest * 1000),
                               axial_n=float(abs(s.wrench[2])))
+        if not stream.fresh:
+            # 迟到帧已完成侧块估计与近桌保护，不用它推进柔顺指令或累计成功时间。
+            held_since = None
+            before = s
+            continue
         if depth > best_depth + 0.0002 or s.gap > best_gap + 0.0002:
             best_depth, best_gap = max(depth, best_depth), max(s.gap, best_gap)
             progress = now

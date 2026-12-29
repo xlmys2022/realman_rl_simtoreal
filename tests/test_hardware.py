@@ -804,6 +804,15 @@ class InsertionHardwareTests(unittest.TestCase):
 
         self.client.rm_movep_canfd.side_effect = follow
 
+    def delay_gripper(self, *delays):
+        remaining = iter(delays)
+
+        def read():
+            self.clock += next(remaining, 0.)
+            return self.client.rm_get_gripper_state.return_value
+
+        self.client.rm_get_gripper_state.side_effect = read
+
     def test_insertion_workspace_uses_pose_and_joint_limits(self):
         from realman_rl_simtoreal.hardware.safety import InsertionGuard
         from realman_rl_simtoreal.insertion import DOWN
@@ -980,6 +989,7 @@ class InsertionHardwareTests(unittest.TestCase):
                 pose = np.array(pose)
                 pose[2] -= .00035
                 self.w[2] = -1.2
+                self.delay_gripper(.106616)  # 即使触底帧迟到也要立即止停
             return follow(pose, *args)
 
         self.client.rm_movep_canfd.side_effect = touch
@@ -1120,6 +1130,79 @@ class InsertionHardwareTests(unittest.TestCase):
         with self.assertRaises(MotionSafetyError):
             self.arm.require_motion_enabled()
 
+    def test_stop_waits_for_continuous_quiet_after_motion_and_read_gap(self):
+        from realman_rl_simtoreal.hardware.servo import PoseStream
+
+        log = Mock()
+        stream = PoseStream(self.arm, self.guard, self.jaw, log)
+        state = self.arm.read_state
+        start = self.clock
+
+        def coast():
+            elapsed = self.clock - start
+            sample = replace(state(), joint_deg=self.snapshot.state.joint_deg + min(.70, elapsed))
+            if .8 <= elapsed < .9:
+                # 查询中点距上一帧仅 72 ms，实际回包已相隔 124 ms，不能据此认定静止。
+                self.clock += .104
+            return replace(sample, request_end_s=self.clock)
+
+        self.arm.read_state = coast
+        stream.verify_stop()
+        self.assertGreaterEqual(self.clock - start, .852 + .15)
+        self.assertLess(self.clock - start, 1.5)
+        self.assertEqual(log.record.call_args.args[0], 'stop_confirmed')
+        self.client.rm_get_arm_current_trajectory.assert_called_once()
+
+    def test_one_late_feedback_skips_command_and_resamples(self):
+        from realman_rl_simtoreal.hardware.servo import PoseStream
+
+        self.site.period = .1
+        log = Mock()
+        with PoseStream(self.arm, self.guard, self.jaw, log) as stream:
+            stream.confirm('test', {})
+            stream.baseline()
+            stream.send(np.zeros(3), np.zeros(3))
+            first = stream.last_sent
+            # 重现现场整组耗时。虚拟时钟下其余读取耗时为零。
+            self.delay_gripper(.106615805, .021715446)
+            late = stream.read()
+            with self.assertRaisesRegex(MotionSafetyError, '新鲜反馈'):
+                stream.send(np.zeros(3), np.zeros(3))
+            self.client.rm_movep_canfd.assert_called_once()
+            new = stream.read()
+            self.assertGreater(new.state.timestamp_s, late.jaw.timestamp_s)
+            self.assertGreater(new.jaw.timestamp_s, late.jaw.timestamp_s)
+            stream.send(np.zeros(3), np.zeros(3))
+            self.assertAlmostEqual(stream.last_sent - first, .206615805)
+        events = [c.args[0] for c in log.record.call_args_list]
+        self.assertEqual(events[events.index('feedback_overrun'):][:4],
+                         ['feedback_overrun', 'feedback', 'feedback_recovered', 'pose_command'])
+        self.assertEqual(self.client.rm_movep_canfd.call_count, 2)
+        self.client.rm_set_arm_stop.assert_not_called()
+
+    def check_feedback_timeout(self, message, *delays):
+        from realman_rl_simtoreal.hardware.servo import PoseStream
+
+        self.site.period = .1
+        with self.assertRaisesRegex(HardwareTimeout, message):
+            with PoseStream(self.arm, self.guard, self.jaw, Mock()) as stream:
+                stream.confirm('test', {})
+                stream.baseline()
+                stream.send(np.zeros(3), np.zeros(3))
+                self.delay_gripper(*delays)
+                stream.move((self.snapshot.tcp, self.snapshot.rotation))
+        self.client.rm_movep_canfd.assert_called_once()
+        self.client.rm_set_arm_stop.assert_called_once()
+
+    def test_repeated_overrun_stops(self):
+        self.check_feedback_timeout('未及时恢复', .106616, .101)
+
+    def test_recovery_exceeding_two_periods_stops(self):
+        self.check_feedback_timeout('未及时恢复', .14, .07)
+
+    def test_severe_overrun_stops_immediately(self):
+        self.check_feedback_timeout('透传回读超时', .151)
+
     def test_late_query_does_not_compress_next_pose_interval(self):
         from realman_rl_simtoreal.hardware.servo import PoseStream
 
@@ -1196,6 +1279,7 @@ class InsertionHardwareTests(unittest.TestCase):
                 stream.baseline()
                 stream.send(np.zeros(3), np.zeros(3))
                 self.w[2] = 2.1
+                self.delay_gripper(.055)  # 50 ms 周期，迟到帧仍检查未滤波过载
                 stream.read()
         self.client.rm_set_arm_stop.assert_called_once()
 

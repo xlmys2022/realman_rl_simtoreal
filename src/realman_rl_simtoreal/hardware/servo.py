@@ -976,6 +976,7 @@ class PoseStream:
         self.quat = np.empty(4)
         mujoco.mju_mat2Quat(self.quat, self.orientation.flatten())
         self.last = self.next_read = None
+        self.overrun_start = None
         self.recent = deque(maxlen=1 + int(np.ceil(0.15 / self.period)))
         self.next_collision = 0.
         self.attempted = self.confirmed = self.fresh = False
@@ -1028,8 +1029,10 @@ class PoseStream:
 
     def verify_stop(self):
         start = monotonic()
-        deadline = start + 0.8
+        timeout = 1.5
+        deadline = start + timeout
         anchor = trajectory = None
+        previous = start
         quiet = 0.
         while monotonic() < deadline:
             state = self.arm.read_state()
@@ -1038,18 +1041,25 @@ class PoseStream:
             if any(state.error_codes):
                 raise MotionSafetyError(f'止停时控制器报错 {state.error_codes}')
             change = None if anchor is None else float(abs(state.joint_deg - anchor.joint_deg).max())
-            if change is None or change > 0.015:
+            # 查询时间戳取收发中点，另检查回包实到时间，避免将通信空窗计入连续静止。
+            now = monotonic()
+            if change is None or change > 0.015 or state.timestamp_s <= previous or now - previous > 0.1:
                 anchor = state
+            previous = state.timestamp_s
             quiet = state.timestamp_s - anchor.timestamp_s
-            trajectory = self.arm.read_trajectory() if quiet >= 0.15 else None
-            self.log.record('stop_check', elapsed_s=monotonic() - start, joint_deg=state.joint_deg.tolist(),
+            trajectory = self.arm.read_trajectory() if quiet >= 0.15 and now < deadline else None
+            elapsed = monotonic() - start
+            self.log.record('stop_check', elapsed_s=elapsed, state_timestamp_s=state.timestamp_s,
+                            joint_deg=state.joint_deg.tolist(),
                             joint_delta_deg=change, quiet_s=quiet, trajectory=trajectory, jaw=asdict(jaw))
+            if elapsed > timeout:
+                raise HardwareTimeout(f'{timeout:g} 秒内未确认止停 · 回读超时')
             if quiet >= 0.15 and trajectory == 0:
                 self.log.record('stop_confirmed', joint_deg=state.joint_deg.tolist())
                 return
             sleep(0.02)
         reason = f'轨迹状态仍为 {trajectory}' if trajectory is not None else f'连续静止仅 {quiet:.3f}/0.15 秒'
-        raise HardwareTimeout(f'0.8 秒内未确认止停 · {reason}')
+        raise HardwareTimeout(f'{timeout:g} 秒内未确认止停 · {reason}')
 
     def confirm(self, action, details):
         self.arm.require_motion_enabled()
@@ -1073,6 +1083,7 @@ class PoseStream:
         self.confirmed = True
 
     def read(self):
+        """迟到一拍仍交给上层检查近桌等保护，只有 fresh 的回读可用于发令。"""
         self.fresh = False
         if self.next_read is not None:
             sleep(max(0., self.next_read - monotonic()))
@@ -1092,7 +1103,9 @@ class PoseStream:
         skew = sum(window) * 0.5 - state.timestamp_s
         if not 0 <= skew <= self.period / 2:
             raise HardwareTimeout(f'位姿与力回读时间差 {skew*1000:.1f} ms，允许 0～{self.period*500:g} ms')
+        jaw_start = monotonic()
         jaw = self.gripper.read_state()
+        jaw_latency = monotonic() - jaw_start
         width = self._jaw_width(jaw)
         if start >= self.next_collision:
             if self.arm.read_collision_stage() != snap.collision_stage:
@@ -1135,7 +1148,8 @@ class PoseStream:
         self.last = sample
         raw, filtered = self.force.update(tool, external, compensate=self.contact)
         latency = monotonic() - start
-        self.log.record('feedback', pair_latency_s=latency, dt_s=dt, skew_s=skew, force_window_s=window,
+        self.log.record('feedback', pair_latency_s=latency, jaw_latency_s=jaw_latency,
+                        dt_s=dt, skew_s=skew, force_window_s=window,
                         speed_m_s=self.monitor.linear_speed_m_s, speed_window_s=self.monitor.span_s,
                         lag_m=lag, angular_lag_deg=angular_lag, still=bool(still),
                         along_lag_m=None if self.travel_axis is None else float((self.reference - tcp) @ self.travel_axis),
@@ -1149,8 +1163,20 @@ class PoseStream:
             if force >= limits['max_force_n'] or torque >= limits['max_torque_nm']:
                 raise MotionSafetyError(f"持物外力或力矩超限 · {force:.2f}/{limits['max_force_n']:g} N，"
                                         f"{torque:.3f}/{limits['max_torque_nm']:g} N·m")
-        if latency >= self.period:
-            raise HardwareTimeout(f'透传回读超出周期 · {1000*latency:.1f}/{1000*self.period:g} ms')
+        # 只容忍一次完整且通过保护的迟到回读。下一拍立即重新采集，绝不补发旧目标。
+        if self.overrun_start is not None:
+            span = monotonic() - self.overrun_start
+            if latency >= self.period or span >= 2 * self.period:
+                raise HardwareTimeout(f'透传回读未及时恢复 · 本帧 {1000*latency:.1f} ms，'
+                                      f'两帧共 {1000*span:.1f} ms')
+            self.log.record('feedback_recovered', elapsed_s=span)
+            self.overrun_start = None
+        elif latency >= self.period:
+            if latency >= 1.5 * self.period:
+                raise HardwareTimeout(f'透传回读超时 · {1000*latency:.1f}/{1500*self.period:g} ms')
+            self.overrun_start = start
+            self.log.record('feedback_overrun', latency_s=latency, jaw_latency_s=jaw_latency)
+            return sample
         self.fresh = True
         return sample
 
@@ -1246,6 +1272,9 @@ class PoseStream:
         arrived = settled = None
         while True:
             sample = self.read()
+            if not self.fresh:
+                settled = None
+                continue
             now = monotonic()
             dp = position - self.reference
             dr = rotation_vector(rotation, self.orientation)
