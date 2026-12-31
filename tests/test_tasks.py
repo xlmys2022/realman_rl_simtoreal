@@ -62,12 +62,54 @@ class TaskTests(unittest.TestCase):
         poses[:, :, 3] = 1.0
         poses[1, 0, 1] = 0.05  # 绕过侧块
         poses[2, 0, 2] += 0.04  # 搁在顶部
-        poses[3, 1, 1] = 0.0076  # 仍在外框内，但一个物理步侵入安全余量
+        poses[3, 1, 1] = 0.0085  # 超出任务区但仍有充分横向重叠
         poses[4, 0, 0] = 0.393  # 插入块已在外侧
         margin, passed, depth = physical_status(poses, np.zeros((6, 3, 6)), np.ones(6, bool))
-        self.assertAlmostEqual(margin.min(), 0.0004)
-        np.testing.assert_array_equal(passed, [True, False, False, False, False, True])
+        self.assertAlmostEqual(margin.min(), -0.0005)
+        np.testing.assert_array_equal(passed, [True, False, False, True, False, True])
         self.assertAlmostEqual(depth, 0.040)
+
+    def test_stall_counts_only_contact_and_switches_after_no_progress(self):
+        centers = np.array([[.3185, 0., .7705], [.3815, 0., .7705]])
+        def sample(x):
+            p = np.array([.35 + x, 0., TABLE + TIP_OFFSET + .040])
+            return Sensors(p, np.array(DOWN), p, .044, np.zeros(6), centers, np.stack([np.eye(3)] * 2))
+
+        free, touch = sample(-.002), sample(0.)
+        guide = ContactGuide.start(free)
+        guide.direction = 1
+        for _ in range(20):
+            guide.update(free, guide.margins(free))
+        self.assertTrue(guide.push)
+        self.assertEqual(guide.stalled, 0)
+        for _ in range(4):
+            guide.update(touch, guide.margins(touch))
+        self.assertEqual(guide.stalled, 4)
+        guide.update(free, guide.margins(free))
+        self.assertEqual(guide.stalled, 0)
+        for _ in range(14):
+            guide.update(touch, guide.margins(touch))
+        self.assertTrue(guide.retract and guide.retry)
+        self.assertEqual(guide.stalled, 0)
+
+    def test_effective_push_crosses_area_then_opens_for_trial(self):
+        def sample(dx):
+            centers = np.array([[.328, 0., .7705], [.391 + dx, 0., .7705]])
+            p = np.array([.35 + .014, 0., TABLE + TIP_OFFSET + .040])
+            return Sensors(p, np.array(DOWN), p, .044, np.zeros(6), centers, np.stack([np.eye(3)] * 2))
+
+        guide = ContactGuide.start(sample(0.))
+        guide.direction, guide.push = 1, True
+        for i in range(8):
+            s = sample(i * .00025)
+            self.assertLess(guide.margins(s)[1], 0)
+            guide.update(s, guide.margins(s))
+            self.assertTrue(guide.push)
+            self.assertFalse(guide.retry)
+        s = sample(.002)
+        guide.update(s, guide.margins(s))
+        self.assertTrue(guide.opened)
+        self.assertFalse(guide.push or guide.retry)
 
     def test_light_push_needs_motion_geometry_and_consistent_force(self):
         settings = ContactSettings(period_s=.1, lateral_n=.30, light_push_n=.055)

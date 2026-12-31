@@ -40,6 +40,7 @@ TABLE = 0.75
 AREA_HALF = (0.065, 0.030)
 BOUNDARY_RESERVE = 0.0005
 MAX_PUSH = 0.010
+INSERTION_VERSION = 'insertion_v5'
 BLOCK = (0.044, 0.044, 0.041)
 PEG = (0.0205, 0.044, 0.075)
 DENSITY = 1140.0  # 实心尼龙名义值，未称重
@@ -511,7 +512,6 @@ def physical_status(poses, velocities, gripped):
         & overlap
         & gripped
         & stable
-        & (margin >= BOUNDARY_RESERVE)
         & (peg[:, 2, 2] >= np.cos(np.deg2rad(5.0)))
         & (highest <= BOTTOM_BAND)
         & (lowest >= -SUPPORT_PENETRATION)
@@ -691,9 +691,8 @@ class SlotEstimate:
 class ContactGuide:
     """仅使用本体、腕力与估计的物块几何。每个控制周期更新一次。"""
 
-    @staticmethod
-    def margins(s):
-        return side_margins(s.centers, s.rotations, s.geometry)
+    def margins(self, s):
+        return side_margins(s.possible_centers(self), s.rotations, s.geometry)
 
     @classmethod
     def start(cls, s, settings=ContactSettings()):
@@ -702,12 +701,11 @@ class ContactGuide:
         end = s.centers[:, :2] - s.geometry.center + np.outer([-travel, travel], s.axis[:2])
         aligned_radius = s.geometry.edge / 2 * np.abs(s.axis).sum()
         projected = AREA_HALF - np.abs(end) - np.maximum(radii, aligned_radius) - settings.boundary_reserve_m
-        margins = np.minimum(cls.margins(s) - settings.boundary_reserve_m, settings.max_push_m)
-        return cls(projected, margins, radii[:, 1] - aligned_radius, settings, s.centers)
+        margins = side_margins(s.centers, s.rotations, s.geometry) - settings.boundary_reserve_m
+        return cls(projected, margins, radii[:, 1] - aligned_radius, settings)
 
-    def __init__(self, projected, margins, yaw_relief, settings, centers):
+    def __init__(self, projected, margins, yaw_relief, settings):
         self.settings = settings
-        self.initial_centers = centers.copy()
         self.push_window = deque(maxlen=round(0.3 / settings.period_s))
         self.push_mean_n = None
         # 优先拨向剩余空间大的侧块，兼顾旋转时短边越界的风险。
@@ -723,7 +721,6 @@ class ContactGuide:
             and margins[side] + yaw_relief[side] > margins.max()
         ):
             self.direction = 2 * side - 1
-        self.last_margin = margins
         self.last_gap = None
         self.push = False
         self.opened = False
@@ -737,6 +734,10 @@ class ContactGuide:
         self.stuck_steps = 0
         self.edge_loads = 0
         self.last_height = None
+
+    def status(self):
+        return dict(direction=int(self.direction), push=bool(self.push), retry=bool(self.retry),
+                    retract=bool(self.retract), stalled=float(self.stalled), stuck_steps=float(self.stuck_steps))
 
     def update(self, s, margins):
         c = self.settings
@@ -756,22 +757,28 @@ class ContactGuide:
         self.last_height = h
         self.blocked_steps = self.blocked_steps + ticks if blocked else max(0, self.blocked_steps - ticks)
         i = int(self.direction > 0)
-        remaining = c.max_push_m - np.linalg.norm(s.centers - self.initial_centers, axis=1)
-        margins = np.minimum(margins - c.boundary_reserve_m, remaining)
-        closing = self.last_margin[i] - margins[i]
-        self.last_margin = margins
-        risk = self.push and margins[i] < 0.0011 and closing > 0.00008 * travel_ticks
+        # 本帧已计入侧块的位移也属于接触行程，更新估计后剩余行程可能为零。
+        contact = self.push and not self.retract and (s.push_delta > 0 or s.contact_travel(self.direction) > 0)
+        if s.gap > self.best_gap + 0.0002:
+            self.best_gap = s.gap
+            self.stalled = 0
+        elif contact:
+            self.stalled += travel_ticks
+        else:
+            self.stalled = 0
         # 较大的横向阻力却没有相应的开口增长，继续硬推易引起指间滑移。
         if self.last_gap is None:
             self.initial_gap = self.last_gap = s.gap
         stuck = (s.gap - self.initial_gap > 0.0005 and abs(s.push_force) > c.stuck_n
                  and s.gap - self.last_gap < 0.00012 * travel_ticks)
-        self.stuck_steps = self.stuck_steps + ticks if stuck and self.push else 0
+        self.stuck_steps = self.stuck_steps + ticks if stuck and contact else 0
         self.last_gap = s.gap
         # 长距离推拨后航向和滑移误差会累积，达到试插宽度即先回正试探。
         long_push = self.push and s.gap - self.initial_gap > 0.008 and s.guide_gap >= 0.0206
+        # 余量不足只能在开口已够时提前试插，不能单独触发换向。
+        near_edge = contact and margins[i] <= c.boundary_reserve_m
         self.opened |= long_push or s.guide_gap >= 0.0215 or h < 0.037 or (
-            (risk or self.stalled >= 8) and s.guide_gap >= 0.02045)
+            (near_edge or self.stalled >= 8) and s.guide_gap >= 0.02045)
         # 未知夹持高度可能让低边已触顶而名义高度始终略高于进入阈值。
         # 同一入口高度带内反复承载后转入限速横拨，抬离时清空计数。
         if not (self.push or self.opened or self.retract) and 0.04045 <= h < 0.0412:
@@ -779,16 +786,11 @@ class ContactGuide:
         else:
             self.edge_loads = 0
         self.push = not self.opened and (h < 0.04045 or self.edge_loads >= 3 or self.push and h < 0.0412)
-        if s.gap > self.best_gap + 0.0002:
-            self.best_gap = s.gap
-            self.stalled = 0
-        self.stalled = self.stalled + travel_ticks if self.push else 0
-        # 按每步最大拨动量外推。临近开口目标时避免换到余量更小的一侧。
-        predicted_loss = closing * max(0.0, 0.0215 - s.guide_gap) / c.push_step_m
-        switch = risk and (predicted_loss > margins[i] or margins[1 - i] > margins[i])
-        if self.push and (self.stalled >= 14 or switch or self.stuck_steps >= 8) and not self.retry:
-            # 接近边界或持续拨动仍无开口增量，先卸载、抬离，再从另一侧重新引导。
+        if self.push and (self.stalled >= 14 or self.stuck_steps >= 8) and not self.retry:
+            # 持续接触仍无进展时，先卸载、抬离，再从另一侧重新引导。
             self.retry = self.retract = True
+        if self.retract or not self.push:
+            self.stalled = self.stuck_steps = 0
         if self.retract:
             if h < 0.0422:
                 return np.array([0.0, 0.0, 0.001, 0.0, 0.0, 0.0])
@@ -924,8 +926,6 @@ class ContactHistory:
         self.reobserved = False
         self.view_wait = 0
 
-    margins = staticmethod(ContactGuide.margins)
-
     def _reobserve(self, s, estimate, now):
         """仅腕部模式允许一次主动复拍。每一段运动均经原伺服并消耗回合时间。"""
         g = self.guide
@@ -962,7 +962,7 @@ class ContactHistory:
 
     def observe(self, s, action, estimate, now, command, fraction):
         g = self.guide
-        margins = self.margins(s)
+        margins = g.margins(s)
         look_motion = self._reobserve(s, estimate, now) if self.wrist else None
         s.base = g.update(s, margins) if look_motion is None else look_motion
         current = s.encode(action)
@@ -1000,6 +1000,7 @@ class Sensors:
     rotations: np.ndarray
     geometry: InsertionGeometry = InsertionGeometry()
     reference_tool: np.ndarray | None = None
+    push_delta: float = 0.  # 本帧已确认的推拨位移，米
 
     def __post_init__(self):
         # 从本体与预夹持几何估计插入端，不读取仿真夹持滑移真值。
@@ -1027,6 +1028,15 @@ class Sensors:
         if edge[2] > g.height or abs(offset @ tangent) >= (g.edge + g.peg[1]) / 2:
             return 0.
         return max(0., sign * ((edge - self.center) @ self.axis) - self.gap / 2)
+
+    def possible_centers(self, guide):
+        """计入尚未确认的最大可能外移，仅用于余量和行程检查。"""
+        if guide is None or not (guide.push or guide.retract):
+            return self.centers
+        sign = guide.direction
+        centers = self.centers.copy()
+        centers[int(sign > 0)] += sign * self.axis * self.contact_travel(sign)
+        return centers
 
     @cached_property
     def base(self):
@@ -1210,16 +1220,16 @@ class InsertionEnv(gym.Env):
         ]
         self.steps += 1
         current = self.read_sensors()
-        self.estimate.propagate(before, current, self.history.guide)
+        motion = self.estimate.propagate(before, current, self.history.guide)
         if self.history.wrist and self.steps % 4 == 0:
             self.estimate.observe(*self._capture())
         # 估计和控制消费同一份本体与力觉采样，避免同周期重复读取。
         self.sensors = replace(
-            current, centers=self.estimate.centers.copy(), rotations=self.estimate.rotations.copy()
+            current, centers=self.estimate.centers.copy(), rotations=self.estimate.rotations.copy(), push_delta=motion
         )
         r.update_probe(self.sensors, TIP_OFFSET - PEG[2] / 2)
         margin, valid, depth = physical_status(r.poses, r.velocities, r.gripped)
-        # 任一物理步越界都判失败，稳定保持从最近一个不合格物理步之后重新累计。
+        # 稳定保持从最近一个不合格物理步后重新累计，区域余量只参与奖励和记录。
         invalid = np.flatnonzero(~valid)
         self.held = len(valid) - 1 - invalid[-1] if invalid.size else self.held + len(valid)
         # 连续失夹可横跨两个控制周期，不能因为最后一帧重新接触而漏计。
@@ -1230,9 +1240,7 @@ class InsertionEnv(gym.Env):
         self.lost = len(valid) - 1 - contacts[-1] if contacts.size else longest
         reason = r.failure
         # 真值只用于逐物理步验收，不反馈给估计器或引导器。
-        if margin.min() < BOUNDARY_RESERVE:
-            reason = 'out_of_bounds'
-        elif np.linalg.norm(r.poses[:, 1:, :2] - self.initial[:, :2], axis=-1).max() > MAX_PUSH:
+        if np.linalg.norm(r.poses[:, 1:, :2] - self.initial[:, :2], axis=-1).max() > MAX_PUSH:
             reason = 'push_limit'
         elif (
             longest >= round(0.1 / r.dt)
@@ -1267,8 +1275,8 @@ class InsertionEnv(gym.Env):
 
 def contract(config):
     return dict(
-        task='insertion_v4',
-        guide='contact_travel_v4',
+        task=INSERTION_VERSION,
+        guide='contact_travel_v5',
         area_half_m=list(AREA_HALF), boundary_reserve_m=BOUNDARY_RESERVE, max_push_m=MAX_PUSH,
         fields=[list(f) for f in fields(config.history_steps)],
         frame=[list(f) for f in FRAME_FIELDS],

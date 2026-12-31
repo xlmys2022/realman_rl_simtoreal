@@ -45,7 +45,7 @@ class Regression(unittest.TestCase):
         np.testing.assert_allclose(cfg['peg_m'], g.peg)
         np.testing.assert_allclose(cfg['side_m'], 2 * g.side_half)
         np.testing.assert_allclose(cfg['tip_tcp_m'], g.tip_tcp)
-        self.assertEqual(cfg['task'], 'insertion_v4')
+        self.assertEqual(cfg['task'], 'insertion_v5')
 
     def test_closed_fingertips_seat_and_table_in_flange_frame(self):
         import mujoco

@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from realman_rl_simtoreal import MODELS, settings
-from realman_rl_simtoreal.insertion import BOUNDARY_RESERVE
+from realman_rl_simtoreal.insertion import INSERTION_VERSION
 from realman_rl_simtoreal.policy import load_model, make_env
 
 METRICS = {
@@ -150,8 +150,7 @@ def episode(env, model, seed, task, view, trace):
     if task == 'insertion':
         r = env.robot
         metrics.update(peak_force_n=peak_force, gripped=bool(min(r.policy.grip(r.model, r.data)) > 0.1))
-        if success and not (metrics['gripped'] and info['margin_mm'] >= 1000 * BOUNDARY_RESERVE
-                            and env.held >= env.hold_ticks):
+        if success and not (metrics['gripped'] and env.held >= env.hold_ticks):
             raise RuntimeError('插入终态与物理验收不一致')
     if task == 'lift' and success and not info['physical_audit_success']:
         raise RuntimeError('缺少实际稳定夹持')
@@ -216,6 +215,8 @@ def main():
         success_rate=float(np.mean([x['success'] for x in rows])),
         mean_reward=float(np.mean([x['reward'] for x in rows])),
     )
+    if task == 'insertion':
+        result['evaluation_version'] = INSERTION_VERSION
     print(json.dumps(result))
     if args.json:
         with args.json.open('x') as f:

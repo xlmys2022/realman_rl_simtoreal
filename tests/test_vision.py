@@ -218,6 +218,8 @@ class RgbdPerceptionTests(unittest.TestCase):
             np.testing.assert_allclose(frame.origin, origin, atol=1e-6)
         with self.assertRaises(MotionSafetyError):
             fuse_sides(site, [pair] * 7)
+        wide = [(np.array([x, 0., .02]), 0., 1.) for x in (-.044, .044)]
+        self.assertLess(fuse_sides(site, [wide] * 8)[-1]['margin_m'], 0.)
         image.depth_m[:] = .341  # 颜色仍在，深度落在桌面上，不能据此放行。
         details = []
         self.assertEqual(locate_sides(image, .044, .001, site.vision['side_hsv'], height=.041,

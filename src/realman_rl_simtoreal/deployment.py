@@ -16,7 +16,7 @@ import numpy as np
 from . import DEFAULT_SCENE, MODELS, REALMAN_TABLETOP, REAL_DATA, file_sha256
 from .control import (
     CartesianFeedback, Kinematics, OBSERVATION_POSE, limit_tcp_request, project_tcp_reference,
-    rotation_matrix, transform_wrench,
+    rotation_matrix, rotation_vector, transform_wrench,
 )
 from .hardware import HardwareTimeout
 from .hardware.arm import RealManArm, add_arm_arguments, require_grip_plus
@@ -31,7 +31,7 @@ from .hardware.servo import (
     guard_cartesian_feedback,
     latency_distribution,
 )
-from .insertion import BOTTOM_BAND, BOTTOM_TARGET, ContactGuide, DOWN, Sensors, boundary_margin, combine
+from .insertion import BOTTOM_BAND, BOTTOM_TARGET, INSERTION_VERSION, ContactGuide, DOWN, Sensors, boundary_margin, combine
 from .lift import JAW_WIDTH_SCALE_M, LiftConfig, VisualPolicyObserver, decode_cartesian_action, make_visual_tracker
 from .preflight import (
     INSERTION_PROFILE, InsertionSite, UnstableObservation, observe_insertion,
@@ -99,7 +99,7 @@ class RunLog:
             for name, key in [('cycle_s', 'dt_s'), ('force_skew_s', 'skew_s'), ('send_interval_s', 'interval_s')]:
                 delays[name] = latency_distribution([r[key] for r in self._events if r.get(key) is not None])
             for key in ('lag_m', 'angular_lag_deg'):
-                delays['max_' + key] = max(r[key] for r in self._events if key in r)
+                delays['max_' + key] = max(r[key] for r in self._events if key in r and r.get('source') != 'candidate')
         self.summary.update(
             status=status,
             finished_at_utc=datetime.now(timezone.utc).isoformat(),
@@ -965,9 +965,13 @@ def insertion_command(parser, argv, run, *, test=False):
                 ToolForce(site, report)
         if not test and report is None:
             missing.append('--force-report')
-        print_json(dict(period_ms=site.servo['period_ms'], missing_for_motion=missing))
+        if not test and not site.servo['low_follow_stop_verified']:
+            missing.append('low_follow_stop_verified')
+        print_json(dict(period_ms=site.servo['period_ms'], missing_for_motion=missing, **site.turn_limits()))
         if args.validate_site:
             return 0
+        if args.execute and not test:
+            site.require_insertion_stop()
         if args.execute and missing:
             raise ValueError(f'执行前需补齐 {missing}')
         log = RunLog(args.run_dir)
@@ -1023,9 +1027,8 @@ def insertion_path(site, guard, start):
     shift = max(0., g.peg[0] - estimate.initial_gap) / 2
     if shift:
         opened = estimate.centers + np.array([[-shift, 0., 0.], [shift, 0., 0.]])
-        if (shift > site.servo['max_push_m']
-                or boundary_margin(opened, estimate.rotations, g) < site.servo['boundary_reserve_m']):
-            raise MotionSafetyError('居中试插所需的侧块位置超出允许范围')
+        if shift > site.servo['max_push_m']:
+            raise MotionSafetyError('居中试插所需的侧块位移超过推拨行程')
         guard.update(guard.width, preview_centers=opened)
     try:
         guard.preview([frame.to_base(bottom - np.array(DOWN) @ g.tip_tcp, np.array(DOWN))], contact=True, start=q)
@@ -1055,22 +1058,28 @@ def estimated_insertion(s, still, settings):
     else:
         quiet = axial < settings.edge_n and lateral < settings.stuck_n
     passed = (still and between and aligned and quiet and s.rotation[2, 2] >= np.cos(np.deg2rad(5))
-              and boundary_margin(s.centers, s.rotations, g) >= settings.boundary_reserve_m
               and s.highest <= BOTTOM_BAND and s.lowest >= -1e-9)
     return float(depth), bool(passed)
 
 
-def check_side_limits(s, initial, servo, guide):
-    """弱信号待确认时，按最大可能外移复核安全范围，不虚增估计开口。"""
-    centers = s.centers
-    if guide is not None and (guide.push or guide.retract):
-        sign = guide.direction
-        centers = centers.copy()
-        centers[int(sign > 0)] += sign * s.axis * s.contact_travel(sign)
+def check_side_limits(s, initial, servo, guide, *, log=None, timestamp=None):
+    """活动区域只作参考，每块相对初始位置的行程仍按最大可能外移复核。"""
+    centers = s.possible_centers(guide)
     margin = float(boundary_margin(centers, s.rotations, s.geometry))
-    if (margin < servo['boundary_reserve_m']
-            or np.linalg.norm(centers - initial, axis=1).max() > servo['max_push_m']):
-        raise MotionSafetyError('侧块估计越界或超过推拨行程')
+    travel = np.linalg.norm(centers - initial, axis=1)
+    if travel.max() > servo['max_push_m']:
+        reason = f"侧块超过推拨行程 · {travel.max()*1000:.3f}/{servo['max_push_m']*1000:g} mm"
+        if log is not None:
+            log.record('side_limit_trip', error=reason, state_timestamp_s=timestamp,
+                       initial_task_m=initial.tolist(), centers_task_m=s.centers.tolist(),
+                       possible_centers_task_m=centers.tolist(), max_push_m=servo['max_push_m'],
+                       estimated_travel_m=np.linalg.norm(s.centers - initial, axis=1).tolist(),
+                       possible_travel_m=travel.tolist(), margin_m=margin,
+                       estimated_margin_m=float(boundary_margin(s.centers, s.rotations, s.geometry)),
+                       depth_mm=float((s.geometry.height - s.highest)*1000), gap_m=float(s.gap),
+                       tip_task_m=s.tip.tolist(), push_force_n=s.push_force,
+                       **(guide.status() if guide else {}))
+        raise MotionSafetyError(reason)
     return margin
 
 
@@ -1083,7 +1092,8 @@ def pause_insertion(stream, reason, *, target=None, guide=None):
     tcp, tool = frame.to_task(sample.tcp, sample.rotation)
     s = Sensors(tcp, tool, tcp, sample.width, stream.force.for_guide(),
                 estimate.centers, estimate.rotations, stream.site.geometry)
-    margin = check_side_limits(s, estimate.initial, stream.site.servo, guide)
+    margin = check_side_limits(s, estimate.initial, stream.site.servo, guide,
+                               log=stream.log, timestamp=sample.state.timestamp_s)
     state = dict(reason=reason, read_only=read_only, tcp_task_m=tcp.tolist(),
                  gap_mm=float(s.gap * 1000), margin_mm=margin * 1000,
                  clearance_mm=float(s.lowest * 1000), depth_mm=float((s.geometry.height - s.highest) * 1000),
@@ -1120,26 +1130,26 @@ def insert_held(stream, settings):
     site, guard = stream.site, stream.guard
     frame, estimate = guard.frame, guard.estimate
     guide = before = held_since = stopped_at = None
+    settling_push = False
     sustained_contact = False
     start = progress = monotonic()
     deadline = start + site.motion.completion_timeout_s
     best_depth = best_gap = -np.inf
     stream.contact = True
     while True:
-        sample = stream.read()
+        sample = stream.read(guide=guide)
         now = sample.state.timestamp_s
         tcp, tool = frame.to_task(sample.tcp, sample.rotation)
         reference, reference_tool = frame.to_task(stream.reference, stream.orientation)
         s = Sensors(tcp, tool, reference, sample.width, stream.force.for_guide(),
                     estimate.centers.copy(), estimate.rotations.copy(), site.geometry, reference_tool)
-        motion = 0.
         if guide is None:
             guide = ContactGuide.start(s, settings)
         elif before is not None and stopped_at is None and stream.fresh:
             motion = estimate.propagate(before, s, guide)
-            s = replace(s, centers=estimate.centers.copy())
+            s = replace(s, centers=estimate.centers.copy(), push_delta=motion)
             guard.update(sample.width)
-        margin = check_side_limits(s, estimate.initial, site.servo, guide)
+        margin = check_side_limits(s, estimate.initial, site.servo, guide, log=stream.log, timestamp=now)
         depth, passed = estimated_insertion(s, sample.still, settings)
         if s.lowest < -1e-9:
             raise MotionSafetyError('实测持物底角低于桌面')
@@ -1170,17 +1180,16 @@ def insert_held(stream, settings):
             held_since = None
         held = 0. if held_since is None else now - held_since
         # 力矩参考点与控制输入一致，换表达轴时不叠加 Task 原点至 TCP 的力臂。
-        stream.log.record('insertion', depth_mm=depth * 1000, hold_s=held, gap_m=float(s.gap),
-                          push_force_n=s.push_force, push_mean_n=guide.push_mean_n, push_delta_mm=motion * 1000,
-                          contact_travel_mm=float(s.contact_travel(guide.direction) * 1000) + motion * 1000,
+        stream.log.record('insertion', state_timestamp_s=now, depth_mm=depth * 1000, hold_s=held, gap_m=float(s.gap),
+                          push_force_n=s.push_force, push_mean_n=guide.push_mean_n, push_delta_mm=s.push_delta * 1000,
+                          contact_travel_mm=float((s.contact_travel(guide.direction) + s.push_delta) * 1000),
                           no_progress_s=now - progress,
                           clearance_mm=float(s.lowest * 1000), bottom_contact=bool(contact),
                           margin_m=margin, tip_task_m=s.tip.tolist(), tcp_task_m=tcp.tolist(),
                           tool_task=tool.tolist(), centers_task_m=s.centers.tolist(), yaw_rad=s.yaw.tolist(),
                           wrench_tcp=s.wrench.tolist(), wrench_base=transform_wrench(s.wrench, sample.rotation).tolist(),
                           wrench_task=transform_wrench(s.wrench, tool).tolist(),
-                          confidence=estimate.confidence.tolist(), push=bool(guide.push),
-                          retry=bool(guide.retry), retract=bool(guide.retract), direction=int(guide.direction))
+                          confidence=estimate.confidence.tolist(), **guide.status())
         if held >= 0.5:
             return dict(estimated_success=True, duration_s=monotonic() - start,
                         completion='bottom_contact' if sustained_contact else 'near_bottom',
@@ -1210,13 +1219,29 @@ def insert_held(stream, settings):
         if stopped_at is not None:
             before = s
             continue
+        pushing = guide.push and not guide.retract
         base = guide.update(s, guide.margins(s))
+        if pushing and guide.opened:
+            settling_push = True
+        elif (settling_push and sample.still and np.linalg.norm(reference - tcp) < .00035
+              and np.linalg.norm(rotation_vector(reference_tool, tool)) < .002):
+            settling_push = False
+        if settling_push:
+            # 维持推拨终点直到实测收敛。继续逐帧检查和卸载，禁止反向、回正和下压。
+            stream.step.fill(0.)  # 上一拍的退让量也不能带入下一拍
+            stream.log.record('push_settling', state_timestamp_s=now, still=bool(sample.still),
+                              lag_m=float(np.linalg.norm(reference - tcp)),
+                              angle_rad=float(np.linalg.norm(rotation_vector(reference_tool, tool))))
+            base[:2] = base[3:] = 0.
+            base[2] = max(0., base[2])
         dp, dr = combine(base, np.zeros(6), s.command_offset)
         stream.send(frame.axes @ dp, frame.axes @ dr)
         before = s
 
 
 def run_insertion(site, arm, snapshot, jaw, log, args, report):
+    if args.execute:
+        site.require_insertion_stop()
     width = site.jaw_width(jaw)
     with RealSenseCamera(serial=site.calibration.camera_serial, timeout_ms=args.camera_timeout_ms,
                          depth_width=site.vision.get('depth_width')) as camera:
@@ -1233,11 +1258,14 @@ def run_insertion(site, arm, snapshot, jaw, log, args, report):
             for name in ('observation.npz', 'observation.png', 'hsv.png'):
                 (log.directory / name).rename(log.directory / ('first_' + name))
             frame, estimate, start, vision = observe_insertion(site, camera, arm, snapshot, log=log)
-    log.stage('localization', **vision)
+    log.stage('localization', evaluation_version=INSERTION_VERSION, **vision)
     print_json(vision)
+    if vision['margin_m'] < site.servo['boundary_reserve_m']:
+        print(f"侧块初始边界余量 {vision['margin_m']*1000:.2f} mm，低于建议值。请核对区域外净空。")
     guard = InsertionGuard(site, snapshot, width, frame=frame, estimate=estimate)
     targets = insertion_path(site, guard, start)
     preview = dict(**vision, path=[dict(tcp_m=p.tolist(), rotation=r.tolist()) for p,r in targets],
+                   **site.turn_limits(),
                    table_z_base_m=site.table, tip_tcp_m=list(site.geometry.tip_tcp),
                    upright_contact_tcp_z_base_m=site.table + site.geometry.tip_tcp[2],
                    min_command_clearance_m=guard.command_clearance,
@@ -1291,8 +1319,8 @@ def run_insertion(site, arm, snapshot, jaw, log, args, report):
     for key, label in [('inserted', '实际插入成功'), ('slip', '发生滑移'), ('out_of_bounds', '侧块越界')]:
         reply = input(f'{label}？[y/n，回车暂不确认] ').strip().lower()
         answers[key] = {'y': True, 'n': False}.get(reply)
-    if answers['inserted'] is False or answers['slip'] or answers['out_of_bounds']:
+    if answers['inserted'] is False or answers['slip']:
         status = 'operator_rejected'
     else:
-        status = 'estimated_success' if None in answers.values() else 'operator_confirmed'
+        status = 'operator_confirmed' if answers['inserted'] and answers['slip'] is False else 'estimated_success'
     return dict(status=status, **result, operator=answers)

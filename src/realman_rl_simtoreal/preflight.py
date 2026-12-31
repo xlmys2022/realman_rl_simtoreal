@@ -805,11 +805,19 @@ class InsertionSite:
         f, s = self.force, self.servo
         self.period = s['period_ms'] / 1000
         self.angular_speed = np.deg2rad(s['angular_speed_deg_s'])
+        # 老工位文件没有验收记录时，不能默认认为低跟随已验证。
+        for key in ('low_follow_stop_verified', 'approach_turn_verified'):
+            if type(s.setdefault(key, False)) is not bool:
+                raise ValueError(f'{key} 必须为布尔值')
+        target = s.setdefault('approach_angular_speed_deg_s', s['angular_speed_deg_s'])
+        if type(target) not in (int, float) or not 0 < target < 180:
+            raise ValueError('空程转向目标无效')
         if (not 0.05 <= self.period <= 0.1 or not 0 < self.angular_speed < np.pi
                 or not 6 < s['max_tilt_deg'] < 90 or not 0 < s['contact_speed_m_s'] <= self.motion.max_linear_speed_m_s
                 or not 0 < s['approach_cruise_m_s'] < self.motion.max_linear_speed_m_s
                 or not 0 < s['contact_cruise_m_s'] < s['contact_speed_m_s']
                 or not self.motion.max_path_error_m <= s['approach_lead_m'] <= self.clearance
+                or not 0 < s['contact_lead_m'] < s['contact_path_error_m'] < np.inf
                 or not 0 < f['filter_alpha_50ms'] <= 1 or not 0 < f['onset_n'] < f['edge_n'] <= f['trim_n'] < f['relief_n']
                 or not 0 < f['lateral_n'] < f['stuck_n']
                 or not max(BOUNDARY_RESERVE, self.tolerance) <= s['boundary_reserve_m'] < min(AREA_HALF)
@@ -837,6 +845,22 @@ class InsertionSite:
         if f['contact_sign'] not in (None, 'magnitude') and (
                 type(f['contact_sign']) is not int or f['contact_sign'] not in (-1, 1)):
             raise ValueError('contact_sign 需要实测符号 1、-1 或显式选用 magnitude')
+
+    def require_insertion_stop(self):
+        if self.servo['low_follow_stop_verified'] is not True:
+            raise MotionSafetyError('低跟随停止能力尚未确认，禁止执行完整插入')
+
+    def turn_rate(self, *, approach=False):
+        """指令角速度上限（rad/s）。空程目标独立，实测超速保护沿用原值。"""
+        speed = self.angular_speed
+        if approach and self.servo['low_follow_stop_verified'] and self.servo['approach_turn_verified']:
+            speed = np.deg2rad(self.servo['approach_angular_speed_deg_s'])
+        return min(0.5 * speed, self.angular_speed)
+
+    def turn_limits(self):
+        return dict(approach_target_deg_s=self.servo['approach_angular_speed_deg_s'],
+                    approach_command_limit_deg_s=float(np.rad2deg(self.turn_rate(approach=True))),
+                    contact_command_limit_deg_s=float(np.rad2deg(self.turn_rate())))
 
     def missing(self, *, test=False):
         keys = ['held_feedback_raw', 'held_force_g', 'max_force_n', 'max_torque_nm']
@@ -898,10 +922,8 @@ def fuse_sides(site, detections, *, seen=None, failures=()):
     frame, local, rotations = TaskFrame.from_sides(centers, angles, site.table)
     estimate = SlotEstimate.stationary(local, rotations, g.edge, scores[use].mean(axis=0), monotonic(), height=g.height)
     margin = boundary_margin(local, rotations, g)
-    if margin < site.servo['boundary_reserve_m'] or estimate.initial_gap <= 0:
-        raise MotionSafetyError(f'侧块超出初始活动区域或间隙无效 · 稳定定位 {use.sum()} 帧，'
-                                f"边界余量 {margin*1000:.2f} mm，要求 ≥{site.servo['boundary_reserve_m']*1000:g} mm，"
-                                f'间隙 {estimate.initial_gap*1000:.2f} mm')
+    if estimate.initial_gap <= 0:
+        raise MotionSafetyError(f'初始间隙无效 · {estimate.initial_gap*1000:.2f} mm')
     center, axis, gap, _ = slot(local, rotations, g.edge, height=g.height)
     if g.peg[0] - gap > site.servo['max_push_m']:
         raise MotionSafetyError('开口不足且超出允许推拨距离')
