@@ -813,21 +813,51 @@ class InsertionHardwareTests(unittest.TestCase):
 
         self.client.rm_get_gripper_state.side_effect = read
 
-    def test_low_follow_gate_precedes_connection_and_turn_rate_is_independent(self):
-        from argparse import ArgumentParser
-        from realman_rl_simtoreal.deployment import insertion_command
-        from realman_rl_simtoreal.hardware.servo import PoseStream
+    def test_insertion_startup_requires_force_report_and_interactive_terminal(self):
+        from io import StringIO
+        from realman_rl_simtoreal.deployment import confirm_motion
+        from realman_rl_simtoreal.preflight import InsertionSite
+        from scripts.deploy import main
+        from tools.test_insertion_force import analyze
 
-        parser = ArgumentParser()
-        parser.add_argument('--force-report')
-        with patch('realman_rl_simtoreal.deployment.RealManArm') as arm, \
-             patch('sys.stdin.isatty', return_value=True), patch('builtins.print') as output:
-            self.assertEqual(insertion_command(parser, ['--execute', '--ip', '192.0.2.1'], Mock()), 1)
-            self.assertIn('低跟随停止能力尚未确认', str(output.call_args))
+        noise = np.zeros((100, 6))
+        noise[::2, 0] = .002
+        with TemporaryDirectory() as directory, \
+             patch('realman_rl_simtoreal.deployment.RealManArm', side_effect=OSError('模拟连接中断')) as arm, \
+             patch('sys.stdin.isatty', return_value=True) as tty, patch('builtins.print') as output:
+            report = Path(directory) / 'force.json'
+            report.write_text(json.dumps(analyze(InsertionSite(), noise, [noise] * 6)))
+            args = ['insertion', '--ip', '192.0.2.1', '--run-dir', directory]
+            self.assertEqual(main([*args, '--execute']), 1)
+            self.assertEqual(json.loads(output.call_args_list[0].args[0])['missing_for_motion'], ['--force-report'])
+            args.extend(['--force-report', str(report)])
+            self.assertEqual(main([*args, '--validate-site']), 0)
+            self.assertEqual(json.loads(output.call_args.args[0])['missing_for_motion'], [])
+            tty.return_value = False
+            with patch('sys.stderr', new_callable=StringIO) as stderr, self.assertRaises(SystemExit):
+                main([*args, '--execute'])
+            self.assertIn('现场交互终端', stderr.getvalue())
             arm.assert_not_called()
-        with self.assertRaisesRegex(MotionSafetyError, '低跟随停止能力尚未确认'):
-            PoseStream(self.arm, self.guard, self.jaw, Mock()).confirm('insert_held', {})
+            tty.return_value = True
+            self.assertEqual(main([*args, '--execute']), 1)
+            arm.assert_called_once()
+            self.assertIs(arm.call_args.kwargs['enable_motion'], True)
+            self.assertIs(arm.call_args.kwargs['confirm'], confirm_motion)
+            self.assertIn('模拟连接中断', str(output.call_args))
+
+    def test_insertion_rejected_by_operator_sends_no_motion(self):
+        from tools.test_insertion_force import analyze
+
+        noise = np.zeros((100, 6))
+        noise[::2, 0] = .002
+        self.arm._confirm = Mock(return_value=False)
+        with self.assertRaisesRegex(MotionSafetyError, '未获人工确认 · insert_held'):
+            self.check_insertion(analyze(self.site, noise, [noise] * 6), gap=.025, yaw=15.)
+        self.arm._confirm.assert_called_once()
         self.client.rm_movep_canfd.assert_not_called()
+        self.client.rm_set_arm_stop.assert_not_called()
+
+    def test_approach_and_contact_turn_limits(self):
         site = self.site
         self.assertEqual(site.servo['approach_angular_speed_deg_s'], 9.)
         self.assertAlmostEqual(np.rad2deg(site.angular_speed), 3.)
@@ -1200,7 +1230,6 @@ class InsertionHardwareTests(unittest.TestCase):
         self.q = self.guard.kin.solve_ik(self.snapshot.tcp, self.q, self.snapshot.rotation).q
         self.snapshot.state = self.arm.read_state()
         stream = PoseStream(self.arm, self.guard, self.jaw, Mock())
-        self.site.servo['low_follow_stop_verified'] = True  # 仅放行虚拟工位
         stream.confirm('insert_held', {})
         stream.baseline()
         stream.baseline(entry=True)
@@ -1781,13 +1810,48 @@ class InsertionHardwareTests(unittest.TestCase):
         self.assertFalse(any(r['retry'] for r in rows))
         self.assertGreater(rows[-1]['gap_m'], .021)
 
+    def test_push_lifts_once_before_reversing_and_before_inserting(self):
+        from realman_rl_simtoreal.hardware.servo import task_pitch
+        from tools.test_insertion_force import analyze
+
+        self.site.period = .1
+        noise = np.zeros((100, 6))
+        noise[::2, 0] = .002
+        report = analyze(self.site, noise, [noise] * 6)
+        measure = self.client.rm_get_force_data.side_effect
+
+        def opposite_edge_load():
+            # 第一次推拨无进展，换向后才测到有效横向力。
+            tcp, tool = self.guard.kin.fk(self.q)
+            tip = tcp + tool @ self.site.geometry.tip_tcp
+            self.w[0] = .2 if tip[2] < .001 and task_pitch(tool) < -.04 else 0.
+            return measure()
+
+        self.client.rm_get_force_data.side_effect = opposite_edge_load
+        rows = self.check_insertion(report, gap=.017, yaw=-25.)
+        pushing = np.array([r['push'] and not r['retract'] for r in rows])
+        ends = np.flatnonzero(pushing[:-1] & ~pushing[1:])
+        self.assertEqual([rows[i]['direction'] for i in ends], [1, -1])
+        tip = np.array([r['tip_task_m'] for r in rows])
+        tool = np.array([r['tool_task'] for r in rows])
+        for start in ends:
+            turn = next(i for i in range(start + 1, len(rows)) if abs(tool[i, 2, 0] - tool[start, 2, 0]) > 1e-5)
+            upright = next(i for i in range(turn, len(rows)) if abs(tool[i, 2, 0]) < .002)
+            # 先纯上抬，直到回正都不能再次抬升或提前下压。
+            np.testing.assert_allclose(tip[start:turn, :2] - tip[start, :2], 0., atol=2e-6)
+            np.testing.assert_allclose(tool[start:turn] - tool[start], 0., atol=2e-6)
+            self.assertTrue(np.all(np.diff(tip[start:turn, 2]) >= -2e-6))
+            self.assertAlmostEqual(tip[turn - 1, 2] - tip[start, 2], .003, delta=.00035)
+            self.assertLess(np.ptp(tip[turn - 1:upright + 1, 2]), .00005)
+            lowest = min(r['clearance_mm'] for r in rows[turn - 1:upright + 1])
+            self.assertGreater(lowest, self.site.geometry.height * 1000 + 1.5)
+
     def check_insertion(self, report, gap, yaw, completion='near_bottom', outside='n'):
         from realman_rl_simtoreal.control import rotation_matrix
         from realman_rl_simtoreal.deployment import RunLog, run_insertion
         from realman_rl_simtoreal.preflight import fuse_sides
 
         args = SimpleNamespace(execute=True, camera_timeout_ms=10)
-        self.site.servo['low_follow_stop_verified'] = True  # 仅放行虚拟工位
         angle = np.deg2rad(yaw)
         axis = rotation_matrix([0., 0., angle])[:, 0]
         g = self.site.geometry

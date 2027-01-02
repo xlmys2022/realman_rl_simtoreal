@@ -1,0 +1,355 @@
+{
+  "schema": 1,
+  "started_at_utc": "2027-01-02T08:17:05.652250+00:00",
+  "status": "failed",
+  "stages": [
+    {
+      "stage": "configuration",
+      "monotonic_s": 3824.485700027,
+      "profile": "/home/mr-beaver/Documents/robot/realman_rl_simtoreal/configs/realman_insertion.json",
+      "execute": true,
+      "force_report": "real_data/force/20261228T084424Z-3e1t9r1n/summary.json",
+      "parameters": {
+        "calibration": "../real_data/calibration/calibration.20261127.json",
+        "gripper_calibration": "../real_data/calibration/gripper_gap.onsite_ppo.json",
+        "geometry": {
+          "table_z_base_m": -0.0398,
+          "edge_m": 0.044,
+          "height_m": 0.041,
+          "dimension_tolerance_m": 0.0005,
+          "peg_m": [
+            0.0205,
+            0.044,
+            0.075
+          ],
+          "tip_tcp_m": [
+            0.0,
+            0.0,
+            0.030727
+          ],
+          "entry_clearance_m": 0.01,
+          "camera_half_size_m": [
+            0.07,
+            0.025,
+            0.025
+          ]
+        },
+        "vision": {
+          "depth_width": 848,
+          "side_hsv": [
+            [
+              [
+                18,
+                62,
+                112
+              ],
+              [
+                34,
+                255,
+                255
+              ]
+            ],
+            [
+              [
+                99,
+                150,
+                108
+              ],
+              [
+                120,
+                255,
+                255
+              ]
+            ]
+          ],
+          "max_spread_m": 0.0015,
+          "max_yaw_spread_deg": 3.0
+        },
+        "motion": {
+          "max_linear_speed_m_s": 0.012,
+          "max_step_m": 0.0012,
+          "max_path_error_m": 0.001,
+          "completion_timeout_s": 110.0
+        },
+        "servo": {
+          "period_ms": 100,
+          "approach_lead_m": 0.008,
+          "contact_lead_m": 0.00095,
+          "contact_path_error_m": 0.0015,
+          "approach_cruise_m_s": 0.01,
+          "contact_cruise_m_s": 0.004,
+          "contact_speed_m_s": 0.005,
+          "angular_speed_deg_s": 3.0,
+          "approach_angular_speed_deg_s": 9.0,
+          "low_follow_stop_verified": false,
+          "approach_turn_verified": false,
+          "joint_speed_deg_s": 10.0,
+          "max_angular_lag_deg": 1.0,
+          "max_tilt_deg": 7.0,
+          "max_push_m": 0.01,
+          "boundary_reserve_m": 0.0005
+        },
+        "gripper": {
+          "held_feedback_raw": [
+            580,
+            605
+          ],
+          "held_force_g": [
+            1650,
+            2150
+          ],
+          "max_change_raw": 7,
+          "max_force_drop_g": 100
+        },
+        "force": {
+          "max_force_n": 3.0,
+          "max_torque_nm": 0.45,
+          "contact_sign": "magnitude",
+          "measurement_origin_tcp_m": null,
+          "filter_alpha_50ms": 0.5,
+          "lateral_n": 0.3,
+          "onset_n": 0.35,
+          "edge_n": 0.8,
+          "trim_n": 1.0,
+          "stuck_n": 1.2,
+          "relief_n": 1.8
+        }
+      }
+    },
+    {
+      "stage": "observation",
+      "monotonic_s": 3824.675855558,
+      "identity": {
+        "model": "RML63II-6FB",
+        "arm_model_value": 3,
+        "force_type_value": 3,
+        "arm_dof": 6,
+        "controller_generation": 3
+      },
+      "software": {
+        "product_version": "RML63-6FB",
+        "algorithm_info": {
+          "version": "1.6.4-17b1acec"
+        },
+        "ctrl_info": {
+          "build_time": "2026/12/15 10:32:25",
+          "version": "V1.7.6-5f33155"
+        },
+        "dynamic_info": {
+          "model_version": "2"
+        },
+        "plan_info": {
+          "build_time": "2026/12/15 10:32:47",
+          "version": "V1.7.6-21a1e4b"
+        }
+      },
+      "frames": {
+        "work": {
+          "name": "Base",
+          "pose": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload": 0.0,
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "tool": {
+          "name": "Grip_plus",
+          "pose": [
+            0.0,
+            0.0,
+            0.256,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload": 0.906,
+          "x": 10.0,
+          "y": 44.0,
+          "z": 204.0
+        }
+      },
+      "jaw": {
+        "online": true,
+        "enabled": true,
+        "opening_raw": 586,
+        "force_g": 2044,
+        "temperature_c": 20,
+        "mode": 6,
+        "error": 0,
+        "timestamp_s": 3824.6692359959998
+      },
+      "tcp_base_m": [
+        0.2517171579766747,
+        -0.3053421073944496,
+        0.36158706177186367
+      ],
+      "tool_base": [
+        [
+          0.10985631266627527,
+          0.9849885247865177,
+          0.13315102930976272
+        ],
+        [
+          0.9300675543198196,
+          -0.05461916755507699,
+          -0.3633057815905771
+        ],
+        [
+          -0.3505794274753144,
+          0.16375088572117752,
+          -0.9221061286297856
+        ]
+      ],
+      "collision_stage": 4
+    },
+    {
+      "stage": "localization",
+      "monotonic_s": 3832.416414776,
+      "evaluation_version": "insertion_v5",
+      "valid_frames": 12,
+      "centers_base_m": [
+        [
+          0.23144449293613434,
+          -0.22685927897691727,
+          -0.0193
+        ],
+        [
+          0.23152576386928558,
+          -0.16055307537317276,
+          -0.0193
+        ]
+      ],
+      "measured_top_base_z_m": [
+        0.0034628299722147815,
+        0.0033702944517939315
+      ],
+      "task_yaw_deg": 88.3182669865252,
+      "side_yaw_mod90_rad": [
+        -0.084248448779154,
+        0.025544892329911105
+      ],
+      "T_base_task": [
+        [
+          0.029347563848488523,
+          -0.9995692674828288,
+          0.0,
+          0.23148512840270996
+        ],
+        [
+          0.9995692674828288,
+          0.029347563848488523,
+          0.0,
+          -0.193706177175045
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          -0.0398
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "corners_base_m": [
+        [
+          0.25956461477704307,
+          -0.25955860647688356,
+          -0.0398
+        ],
+        [
+          0.26337979807734657,
+          -0.1296146017041158,
+          -0.0398
+        ],
+        [
+          0.20340564202837685,
+          -0.12785374787320647,
+          -0.0398
+        ],
+        [
+          0.19959045872807335,
+          -0.25779775264597427,
+          -0.0398
+        ]
+      ],
+      "margin_m": 0.005893676722328253,
+      "gap_m": 0.01993207153101252,
+      "gap_min_size_only_m": 0.01940539020216423,
+      "clearance_min_size_only_m": -0.0015946097978357695,
+      "centers_task_m": [
+        [
+          -0.03314001423483094,
+          -0.0009323448083470679,
+          0.0205
+        ],
+        [
+          0.03314001423483094,
+          0.0009323448083470679,
+          0.0205
+        ]
+      ],
+      "rotations_task": [
+        [
+          [
+            0.9984935561618682,
+            0.05486910153470826,
+            0.0
+          ],
+          [
+            -0.05486910153470826,
+            0.9984935561618682,
+            -0.0
+          ],
+          [
+            -0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        [
+          [
+            0.9984935561618682,
+            -0.05486910153470826,
+            0.0
+          ],
+          [
+            0.05486910153470826,
+            0.9984935561618682,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      ],
+      "start_tcp_base_m": [
+        0.23148512840270996,
+        -0.193706177175045,
+        0.041927000000000006
+      ]
+    }
+  ],
+  "stage": "localization",
+  "finished_at_utc": "2027-01-02T08:17:13.634037+00:00",
+  "events": {
+    "vision": 12
+  },
+  "pair_latency": null,
+  "arm_ack_latency": null,
+  "jaw_ack_latency": null,
+  "error": "工位碰撞预测 · ['camera_envelope', 'link_4_collision'] · 模型有符号间距 -2.196 mm",
+  "error_type": "MotionSafetyError"
+}

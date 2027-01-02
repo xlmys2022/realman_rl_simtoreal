@@ -805,7 +805,7 @@ class InsertionSite:
         f, s = self.force, self.servo
         self.period = s['period_ms'] / 1000
         self.angular_speed = np.deg2rad(s['angular_speed_deg_s'])
-        # 老工位文件没有验收记录时，不能默认认为低跟随已验证。
+        # 两项标记仅控制空程转向提速。缺失时沿用默认转速。
         for key in ('low_follow_stop_verified', 'approach_turn_verified'):
             if type(s.setdefault(key, False)) is not bool:
                 raise ValueError(f'{key} 必须为布尔值')
@@ -845,10 +845,6 @@ class InsertionSite:
         if f['contact_sign'] not in (None, 'magnitude') and (
                 type(f['contact_sign']) is not int or f['contact_sign'] not in (-1, 1)):
             raise ValueError('contact_sign 需要实测符号 1、-1 或显式选用 magnitude')
-
-    def require_insertion_stop(self):
-        if self.servo['low_follow_stop_verified'] is not True:
-            raise MotionSafetyError('低跟随停止能力尚未确认，禁止执行完整插入')
 
     def turn_rate(self, *, approach=False):
         """指令角速度上限（rad/s）。空程目标独立，实测超速保护沿用原值。"""

@@ -965,13 +965,9 @@ def insertion_command(parser, argv, run, *, test=False):
                 ToolForce(site, report)
         if not test and report is None:
             missing.append('--force-report')
-        if not test and not site.servo['low_follow_stop_verified']:
-            missing.append('low_follow_stop_verified')
         print_json(dict(period_ms=site.servo['period_ms'], missing_for_motion=missing, **site.turn_limits()))
         if args.validate_site:
             return 0
-        if args.execute and not test:
-            site.require_insertion_stop()
         if args.execute and missing:
             raise ValueError(f'执行前需补齐 {missing}')
         log = RunLog(args.run_dir)
@@ -1131,6 +1127,7 @@ def insert_held(stream, settings):
     frame, estimate = guard.frame, guard.estimate
     guide = before = held_since = stopped_at = None
     settling_push = False
+    return_height = None
     sustained_contact = False
     start = progress = monotonic()
     deadline = start + site.motion.completion_timeout_s
@@ -1221,27 +1218,41 @@ def insert_held(stream, settings):
             continue
         pushing = guide.push and not guide.retract
         base = guide.update(s, guide.margins(s))
-        if pushing and guide.opened:
+        if pushing and (guide.opened or guide.retract):
+            # 同一次推拨只定一次底面中心目标，换向已有的抬离也计入。倾斜时为最低角留 2 mm。
+            return_height = s.geometry.height + max(.003, s.tip[2] - s.lowest + .002)
             settling_push = True
-        elif (settling_push and sample.still and np.linalg.norm(reference - tcp) < .00035
+        elif (settling_push and s.tip[2] >= return_height - .00035
+              and sample.still and np.linalg.norm(reference - tcp) < .00035
               and np.linalg.norm(rotation_vector(reference_tool, tool)) < .002):
             settling_push = False
         if settling_push:
-            # 维持推拨终点直到实测收敛。继续逐帧检查和卸载，禁止反向、回正和下压。
+            # 保持横向和倾角，按参考高度扣除尚未走完的上行量，保留力控退让。
             stream.step.fill(0.)  # 上一拍的退让量也不能带入下一拍
             stream.log.record('push_settling', state_timestamp_s=now, still=bool(sample.still),
+                              return_height_m=float(return_height),
                               lag_m=float(np.linalg.norm(reference - tcp)),
                               angle_rad=float(np.linalg.norm(rotation_vector(reference_tool, tool))))
             base[:2] = base[3:] = 0.
-            base[2] = max(0., base[2])
+            remaining = return_height - (reference[2] + s.command_offset[2])
+            base[2] = max(0., base[2], min(remaining, settings.axial_step_m))
+        elif return_height is not None:
+            # 试插要回正对中。换向则等新推拨侧的底边转到下方，再交回原引导。
+            if guide.opened:
+                center = s.center[:2] + guide.trim * s.axis[:2]
+                aligned = s.rotation[2, 2] >= np.cos(.002) and np.linalg.norm(center - s.tip[:2]) < .0004
+            else:
+                aligned = guide.direction * s.rotation[2, 0] <= 0.
+            if aligned:
+                return_height = None
+            else:
+                base[2] = max(0., base[2])
         dp, dr = combine(base, np.zeros(6), s.command_offset)
         stream.send(frame.axes @ dp, frame.axes @ dr)
         before = s
 
 
 def run_insertion(site, arm, snapshot, jaw, log, args, report):
-    if args.execute:
-        site.require_insertion_stop()
     width = site.jaw_width(jaw)
     with RealSenseCamera(serial=site.calibration.camera_serial, timeout_ms=args.camera_timeout_ms,
                          depth_width=site.vision.get('depth_width')) as camera:

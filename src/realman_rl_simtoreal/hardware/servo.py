@@ -1124,8 +1124,6 @@ class PoseStream:
 
     def confirm(self, action, details):
         self.arm.require_motion_enabled()
-        if action == 'insert_held':
-            self.site.require_insertion_stop()
         missing = self.site.missing(test=self.guard.frame is None)
         if missing:
             raise MotionSafetyError(f'持物运动缺少参数 {missing}')

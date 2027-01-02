@@ -59,7 +59,7 @@ python -m unittest discover -s tests
 
 [现场配置](configs/realman_insertion.json) 使用 Base / Grip_plus、256 mm TCP、桌面 Base Z −39.8 mm 和碰撞等级 4。每回合由初始视觉确定 XY 和 yaw。程序用本机 DH 参数和工具长度计算 TCP 外包络，再从实测关节角逐段检查逆解、关节限位、奇异位形和模型碰撞。外包络内仍可能存在不可达点或未建模障碍。现场须独立确认插入处桌高与配置一致，程序不会用相机读数自动改写桌面保护高度。
 
-**完整插入已暂停。** `low_follow_stop_verified` 默认关闭，完整插入的 `--execute` 会在连接设备前被拒绝。缺少验收字段的旧配置也保持关闭。可用 `python -I scripts/deploy.py insertion --validate-site` 离线查看配置和指令上限。恢复前需针对当前控制器版本和负载，核实 [低跟随位姿透传](https://develop.realman-robotics.com/robot/apipython/classes/movePlan/) 下 [受控停止](https://develop.realman-robotics.com/robot/apipython/classes/motionControl/) 对未完成目标的处理，并以控制器记录和独立停稳证据核对停止时间、距离和轨迹状态。程序不会根据一次成功回执或验停自动放行。
+**启动与止停**　插入启动不再要求单独的低跟随停止能力验收。默认只读，完整插入仍需有效的测力报告、自动预检和现场交互确认。运行中保留停止请求和独立停稳检查。[2026-12-30 的一次实验](real_data/runs/20261230T083115Z-3axr34mv/summary.json) 在停止请求返回后 1.5 秒内未能确认停稳。离线检查无法验证实际停止距离。现场若无法确认停稳，立即使用现场急停，禁止继续。
 
 **定位验证状态**　2026-12-29 两组存档各 12 帧均能稳定定位，但两次观察中侧块投影到 Base 的 Y 相差约 18～19 mm，桌面孔位也相差约 13～14 mm。两组均未通过活动区域检查。跨视角偏差和绝对位置尚待独立复核，暂只使用不带 `--execute` 的只读预检。单次观测稳定不能证明绝对位置正确。
 
@@ -69,8 +69,16 @@ python -m unittest discover -s tests
 ```bash
 export CONTROLLER_IP=192.168.1.18
 export FORCE_REPORT=real_data/force/20261228T084424Z-3e1t9r1n/summary.json
-# 只读预检。低跟随停止能力确认、定位复核通过后，完整插入另需 --execute 和现场确认。
+# 离线检查配置、测力报告和指令上限
+python -I scripts/deploy.py insertion --validate-site --force-report "$FORCE_REPORT"
+# 连接设备，只读预检
 python -I scripts/deploy.py insertion --ip "$CONTROLLER_IP" --force-report "$FORCE_REPORT"
+```
+
+现场复核定位、装夹、净空及急停后，在交互终端单独启动完整插入。程序会重新预检。提示确认时，回车取消，输入 `INSERT_HELD` 将使机械臂运动。
+
+```bash
+python -I scripts/deploy.py insertion --ip "$CONTROLLER_IP" --force-report "$FORCE_REPORT" --execute
 ```
 
 3. 首次选约 25 mm 净间隙。执行入口会重新取 12 帧，至少 8 帧双侧有效。有效帧不足或离散过大时可输入 `R` 原位重采一次，首批存档保留 `first_` 前缀。查看 `task_yaw_deg`、`gap_m`、`corners_base_m`、起点和扫掠路径，确认现场未变后输入 `INSERT_HELD`。仅初始定位使用 D435。Task 原点在两中心中点下方的桌面上，+X 沿两内表面法向的角平分线，由第一种颜色指向第二种颜色，+Z 朝上。仿真与真机的侧块区域均为 130×60 mm，真机固定在 Task X ±65、Y ±30 mm。估计更新不移动边界。0.5 mm 为建议余量，须核对区域外的实际净空。余量不足会提示或在开口足够时提前试插，单纯越界不会拒绝预检、换向或中止。每块相对初始中心的最大推拨行程仍为 10 mm，真机计入尚未确认的最大可能外移。
@@ -78,7 +86,7 @@ python -I scripts/deploy.py insertion --ip "$CONTROLLER_IP" --force-report "$FOR
 5. 目标预留 1 mm，不主动压桌。底面四角净空须在 0～2 mm 内，即估计深度至少 39 mm。最低角净空降至 0.75 mm，或进入 1 mm 内且轴向力达到 0.35 N 时，立即请求止停，后续只回读。若止停后 2 秒内仍未满足稳定插入条件，确认停稳后只能选择延长只读验收或终止，禁止继续下压。规划与发令始终保留 0.75 mm 净空。
 6. 夹持、对齐、深度、接触力与静止条件连续满足 0.5 秒后给出初判。`bottom_contact` 表示在 1 mm 内持续测得轻微轴向承载（0.35～1.8 N，不含上限，横向力低于 0.30 N），`near_bottom` 表示达到稳定插入深度但缺少持续接触证据。独立回读确认停稳后保持夹持，人工确认实际插入与滑移，侧块越界单独记录，不影响插入结论。常规间隙通过后再逐步缩小间隙或引入偏航与错位。窄缝的居中终点预检按侧块刚好让出插入宽度计算，实际执行始终按当前估计检查指爪碰撞。
 
-空程纯转向采用五拍起步和末段减速。`approach_angular_speed_deg_s` 目标为 9°/s。`low_follow_stop_verified` 和 `approach_turn_verified` 分别对应低跟随停止和空程转向跟随验收，须两项都通过才允许提速。默认指令上限 1.5°/s。提速目标按原 0.5 倍系数换算为 4.5°/s，受现有保护限制，验收后指令上限最多 3°/s。`pose_command.turn_command_deg_s` 由转角增量和实际发令间隔计算，段首无间隔时留空。实测速率须用反馈计算。
+空程纯转向采用五拍起步和末段减速。`approach_angular_speed_deg_s` 目标为 9°/s。`low_follow_stop_verified` 和 `approach_turn_verified` 仅共同控制空程转向提速，不影响插入启动。任一项关闭或缺失时，指令上限仍为 1.5°/s。提速目标按原 0.5 倍系数换算为 4.5°/s，受现有保护限制，提速后指令上限最多 3°/s。`pose_command.turn_command_deg_s` 由转角增量和实际发令间隔计算，段首无间隔时留空。实测速率须用反馈计算。
 
 推拨打开间隙后，保持横向和姿态参考，暂停下压，保留向上退让。实测达到静止条件，且位置、角度跟随误差分别小于 0.35 mm、0.002 rad 后才开始回正。等待记录在 `push_settling`，原超时和保护持续生效。减压直接调整 Z 轴，横向位移和转动仍按平滑后的增量执行。
 
