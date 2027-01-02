@@ -11,7 +11,7 @@ from typing import Callable
 import numpy as np
 
 from . import CONFIGS, REALMAN_HARDWARE, REALMAN_TABLETOP
-from .control import GripperState, find_observation_route, joint_edge_samples, observation_solution
+from .control import GripperState, find_observation_route, joint_edge_samples, observation_solution, transform
 from .hardware import HardwareError
 from .hardware.arm import MotionSnapshot, require_grip_plus
 from .hardware.gripper import JAW_IDLE_MODES, RealManGripper, load_gripper_calibration
@@ -796,6 +796,9 @@ class InsertionSite:
                 or min(g.peg) <= 0 or not 0 < g.tip_tcp[2] < g.peg[2] or min(self.camera_half) <= 0):
             raise ValueError('现场方块、预夹持或相机几何无效')
         self.gaps.require_coverage(g.peg[1] - 0.001, g.peg[1] + 0.001)
+        offset = self.vision.setdefault('lateral_offset_m', 0.0015)
+        if type(offset) not in (int, float) or not isfinite(offset):
+            raise ValueError('vision.lateral_offset_m 必须是有限数值，单位为米')
         hsv = np.asarray(self.vision['side_hsv'])
         if self.vision.get('depth_width', 640) not in (640, 848):
             raise ValueError('插入深度流使用 640×480 或 848×480，再对齐到已标定的彩色图')
@@ -916,6 +919,12 @@ def fuse_sides(site, detections, *, seen=None, failures=()):
     measured_top = centers[:, 2] + g.height / 2
     centers[:, 2] = site.table + g.height / 2
     frame, local, rotations = TaskFrame.from_sides(centers, angles, site.table)
+    # Task +X 从黄色指向深蓝色。整体平移工位一次，保留槽内相对位置和推拨行程。
+    offset = site.vision['lateral_offset_m']
+    if offset:
+        shift = frame.axes[:, 0] * offset
+        frame = TaskFrame(transform(frame.origin + shift, frame.axes))
+        centers = centers + shift
     estimate = SlotEstimate.stationary(local, rotations, g.edge, scores[use].mean(axis=0), monotonic(), height=g.height)
     margin = boundary_margin(local, rotations, g)
     if estimate.initial_gap <= 0:
@@ -928,7 +937,8 @@ def fuse_sides(site, detections, *, seen=None, failures=()):
     gap_min = gap - site.tolerance * np.abs(axis @ rotations).sum() / 2
     corners = np.array([frame.to_base([x, y, 0], np.eye(3))[0]
                         for x, y in np.array(AREA_HALF) * [[-1,-1], [1,-1], [1,1], [-1,1]]])
-    report = dict(valid_frames=int(use.sum()), centers_base_m=centers.tolist(), measured_top_base_z_m=measured_top.tolist(),
+    report = dict(valid_frames=int(use.sum()), lateral_offset_m=offset,
+                  centers_base_m=centers.tolist(), measured_top_base_z_m=measured_top.tolist(),
                   task_yaw_deg=float(np.rad2deg(np.arctan2(frame.axes[1, 0], frame.axes[0, 0]))),
                   side_yaw_mod90_rad=angles.tolist(), T_base_task=frame.base_from_task.tolist(),
                   corners_base_m=corners.tolist(), margin_m=float(margin), gap_m=float(gap),

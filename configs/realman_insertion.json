@@ -12,6 +12,7 @@
     "camera_half_size_m": [0.070, 0.025, 0.025]
   },
   "vision": {
+    "lateral_offset_m": 0.0015,
     "depth_width": 848,
     "side_hsv": [[[18, 62, 112], [34, 255, 255]], [[99, 150, 108], [120, 255, 255]]],
     "max_spread_m": 0.0015,

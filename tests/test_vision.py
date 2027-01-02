@@ -178,6 +178,34 @@ class RgbdPerceptionTests(unittest.TestCase):
                 np.testing.assert_array_equal(cv2.imread(str(log.directory / 'observation.png')), rgb[..., ::-1])
                 self.assertTrue((log.directory / 'hsv.png').is_file())
 
+    def test_insertion_lateral_offset_follows_yellow_to_blue_once(self):
+        from realman_rl_simtoreal.control import rotation_matrix
+        from realman_rl_simtoreal.preflight import InsertionSite, fuse_sides
+
+        site = InsertionSite()
+        self.assertEqual(site.vision['lateral_offset_m'], .0015)
+        for yaw in np.deg2rad([0., 90., -135.]):
+            axes = rotation_matrix([0., 0., yaw])
+            origin = np.array([.32, -.15, site.table])
+            # 两块沿槽口稍有错位，补偿方向仍应取 Task X。
+            pair = [(origin + axes @ [sign * .034, sign * .002, .0205], yaw, 1.) for sign in (-1, 1)]
+            site.vision['lateral_offset_m'] = 0
+            raw, before, entry, original = fuse_sides(site, [pair] * 12)
+            np.testing.assert_allclose(raw.origin, origin, atol=1e-12)
+            for offset in (.0015, -.001):
+                site.vision['lateral_offset_m'] = offset
+                frame, estimate, start, report = fuse_sides(site, [pair] * 12)
+                shift = axes[:, 0] * offset
+                np.testing.assert_allclose(frame.origin, origin + shift, atol=1e-12)
+                np.testing.assert_allclose(frame.axes, raw.axes, atol=1e-12)
+                for field in ('centers_base_m', 'start_tcp_base_m', 'corners_base_m'):
+                    np.testing.assert_allclose(report[field], np.array(original[field]) + shift, atol=1e-12)
+                np.testing.assert_allclose(estimate.centers @ frame.axes.T + frame.origin, report['centers_base_m'])
+                np.testing.assert_array_equal(estimate.centers, before.centers)
+                np.testing.assert_array_equal(start, entry)
+                self.assertEqual(report['gap_m'], original['gap_m'])
+                self.assertEqual(report['margin_m'], original['margin_m'])
+
     def test_insertion_pair_and_fixed_virtual_frame(self):
         from realman_rl_simtoreal.control import rotation_matrix, transform
         from realman_rl_simtoreal.hardware.safety import MotionSafetyError
@@ -185,6 +213,7 @@ class RgbdPerceptionTests(unittest.TestCase):
         from realman_rl_simtoreal.preflight import InsertionSite, fuse_sides
 
         site = InsertionSite()
+        site.vision['lateral_offset_m'] = 0  # 验证关闭补偿时原有的绝对位置
         rgb = np.zeros((480, 640, 3), np.uint8)
         rgb[196:285, 207:296] = [162, 145, 45]
         rgb[196:285, 345:434] = [0, 74, 151]
